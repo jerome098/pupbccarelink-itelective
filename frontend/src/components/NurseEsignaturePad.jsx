@@ -84,6 +84,19 @@ export default function NurseEsignaturePad({ onNotify }) {
     setHasStroke(false);
   };
 
+  const syncActiveSignatureCache = async () => {
+    try {
+      const { data } = await api.get('/nurse/staff-profiles');
+      const profiles = Array.isArray(data?.data) ? data.data : [];
+      const active = profiles.find(profile => profile.is_on_duty);
+      saveNurseEsignatureCache(active?.esignature_data
+        ? { type: active.esignature_type, data: active.esignature_data }
+        : null);
+    } catch {
+      saveNurseEsignatureCache(null);
+    }
+  };
+
   const handleSave = async () => {
     let payloadData = '';
     if (mode === 'draw') {
@@ -109,7 +122,7 @@ export default function NurseEsignaturePad({ onNotify }) {
       });
       const updated = data?.data || { type: mode, data: payloadData };
       setSaved(updated);
-      saveNurseEsignatureCache({ type: updated.type, data: updated.data });
+      await syncActiveSignatureCache();
       onNotify?.('E-signature saved and linked to clinic documents.', 'success');
     } catch (err) {
       onNotify?.(err.response?.data?.message || 'Unable to save e-signature.', 'error');
@@ -125,7 +138,7 @@ export default function NurseEsignaturePad({ onNotify }) {
       setSaved(null);
       setTypedText('');
       clearCanvas();
-      saveNurseEsignatureCache(null);
+      await syncActiveSignatureCache();
       onNotify?.('E-signature removed.', 'success');
     } catch (err) {
       onNotify?.(err.response?.data?.message || 'Unable to remove e-signature.', 'error');

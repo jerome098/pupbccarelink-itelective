@@ -176,12 +176,6 @@ const HealthProfile = ({ onBack }) => {
           if (fromServer.other_medical_history && !fromServer.medical_history.includes('Others')) {
             fromServer.medical_history = [...fromServer.medical_history, 'Others'];
           }
-          try {
-            const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
-            if (draft?.form && typeof draft.form === 'object') {
-              return { ...fromServer, ...draft.form, consent_date: getManilaDateString() };
-            }
-          } catch { /* ignore */ }
           return fromServer;
         });
       } else {
@@ -226,7 +220,12 @@ const HealthProfile = ({ onBack }) => {
 
   const handleMedicalHistoryToggle = (condition) => {
     const current = form.medical_history;
-    setForm({ ...form, medical_history: current.includes(condition) ? current.filter(c => c !== condition) : [...current, condition] });
+    const removing = current.includes(condition);
+    setForm({
+      ...form,
+      medical_history: removing ? current.filter(c => c !== condition) : [...current, condition],
+      ...(condition === 'Others' && removing ? { other_medical_history: '' } : {}),
+    });
   };
 
   const handleFamilyHistoryToggle = (condition) => {
@@ -244,7 +243,7 @@ const HealthProfile = ({ onBack }) => {
     || ownMobileContactError(form.emergency_phone, user.profile?.mobile_number);
   const stepMissing = {
     1: Boolean(contactNameError(form.emergency_name, true)) || blank(form.emergency_relationship) || Boolean(contactPhoneError(form.emergency_phone, true)) || Boolean(ownPhoneError),
-    2: form.medical_history.length === 0 || blank(form.allergy_details) || blank(form.medications),
+    2: form.medical_history.length === 0 || (form.medical_history.includes('Others') && blank(form.other_medical_history)) || blank(form.allergy_details) || blank(form.medications),
     3: [['hospitalized', 'hospitalization_date', 'hospitalization_diagnosis'], ['surgery', 'surgery_date', 'surgery_diagnosis'], ['had_covid', 'covid_date', 'covid_diagnosis']]
       .some(([answer, date, diagnosis]) => form[answer] && (blank(form[date]) || blank(form[diagnosis]))),
     4: blank(form.occupation) || blank(form.marital_status) || blank(form.tobacco_use) || blank(form.alcohol_use)
@@ -265,6 +264,10 @@ const HealthProfile = ({ onBack }) => {
       const phoneError = contactPhoneError(form.emergency_phone, true);
       if (phoneError) newErrors.emergency_phone = phoneError;
       else if (ownPhoneError) newErrors.emergency_phone = ownPhoneError;
+    }
+
+    if (s === 2 && form.medical_history.includes('Others') && blank(form.other_medical_history)) {
+      newErrors.other_medical_history = 'Please specify the other past medical history';
     }
 
     if (s === 6) {
@@ -334,6 +337,9 @@ const HealthProfile = ({ onBack }) => {
 
     try {
       let payload = { ...form, consent_date: getManilaDateString() };
+      if (!payload.medical_history.includes('Others')) {
+        payload.other_medical_history = '';
+      }
 
       if (!isFemale) {
         ['last_menstrual_period','has_children','number_of_children','age_first_pregnancy','gravidity','term','premature','abortion','living_children'].forEach(f => delete payload[f]);

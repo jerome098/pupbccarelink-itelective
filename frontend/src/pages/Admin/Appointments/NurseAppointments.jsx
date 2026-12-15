@@ -7,7 +7,7 @@ import NursePageSkeleton from '../../../components/NursePageSkeleton';
 import NurseListCard, { CountChip } from '../../../components/NurseListCard';
 import useNurseSync from '../../../hooks/useNurseSync';
 import useDebouncedValue from '../../../hooks/useDebouncedValue';
-import { clinicDate, formatAppointmentDate, isClinicSunday } from '../../../utils/appointmentDate';
+import { clinicDate, clinicClosedReason, formatAppointmentDate } from '../../../utils/appointmentDate';
 import { useNurseTimeGuardBypass } from '../../../services/devTools';
 import NursePageTitle from '../../../components/NursePageTitle';
 import { Pagination } from '../Students/StudentDirectory';
@@ -124,8 +124,8 @@ function RescheduleCalendar({ value, onChange, disabled, bypass }) {
         {Array.from({ length: offset }, (_, i) => <span key={`empty-${i}`} />)}
         {Array.from({ length: count }, (_, i) => {
           const dateStr = `${month}-${String(i + 1).padStart(2, '0')}`;
-          const sunday = isClinicSunday(dateStr);
-          const unavailable = !bypass && (dateStr < today || sunday);
+          const closedReason = clinicClosedReason(dateStr);
+          const unavailable = !bypass && (dateStr < today || Boolean(closedReason));
           const selected = value === dateStr;
           const isToday = dateStr === today;
           return (
@@ -134,8 +134,8 @@ function RescheduleCalendar({ value, onChange, disabled, bypass }) {
               type="button"
               disabled={disabled || unavailable}
               aria-pressed={selected}
-              aria-label={sunday && !bypass ? `${formatAppointmentDate(dateStr, { month: 'long', weekday: 'long' })} (Closed on Sundays)` : formatAppointmentDate(dateStr, { month: 'long', weekday: 'long' })}
-              title={sunday && !bypass ? 'Clinic is closed on Sundays' : undefined}
+              aria-label={`${formatAppointmentDate(dateStr, { month: 'long', weekday: 'long' })}${closedReason && !bypass ? ` (${closedReason})` : ''}`}
+              title={!bypass ? closedReason || undefined : undefined}
               onClick={() => onChange(dateStr)}
               className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
                 selected
@@ -369,8 +369,9 @@ const NurseAppointments = () => {
   const handleReschedule = async (e) => {
     e.preventDefault();
     if (!rescheduleModal || !rescheduleForm.appointment_date || !rescheduleForm.time_slot || rescheduling) return;
-    if (!nurseTimeGuardBypassed && isClinicSunday(rescheduleForm.appointment_date)) {
-      showMessage('The clinic is closed on Sundays. Please select Monday to Saturday.', 'error');
+    const closedReason = clinicClosedReason(rescheduleForm.appointment_date);
+    if (!nurseTimeGuardBypassed && closedReason) {
+      showMessage(closedReason, 'error');
       return;
     }
     if (!rescheduleSlotValid) {

@@ -477,7 +477,11 @@ const Overview = () => {
   };
   const toggleDraftItem = (name, item) => {
     const list = draft[name] || [];
-    setDraftField(name, list.includes(item) ? list.filter((entry) => entry !== item) : [...list, item]);
+    const removing = list.includes(item);
+    setDraftField(name, removing ? list.filter((entry) => entry !== item) : [...list, item]);
+    if (name === 'medical_history' && item === 'Others' && removing) {
+      setDraftField('other_medical_history', '');
+    }
   };
 
   const startEdit = () => {
@@ -524,6 +528,9 @@ const Overview = () => {
   const validateHealth = (values) => {
     const errors = {};
     if (!values.medical_history.length && !values.other_medical_history) errors.medical_history = 'Select at least one condition or type another illness.';
+    if (values.medical_history.includes('Others') && !String(values.other_medical_history || '').trim()) {
+      errors.other_medical_history = 'Please specify the other past medical history.';
+    }
     HISTORY_EVENTS.forEach(({ flag, date, diagnosis }) => {
       if (!values[flag]) return;
       if (!values[date]) errors[flag] = 'Enter the date and diagnosis.';
@@ -593,14 +600,14 @@ const Overview = () => {
         }),
       });
       if (hasHealthProfile) {
-        await api.put('/student/health-profile', {
+        const healthResponse = await api.put('/student/health-profile', {
           emergency_name: trimmed.emergency_name,
           emergency_relationship: trimmed.emergency_relationship,
           emergency_phone: trimmed.emergency_phone,
           allergy_details: trimmed.allergy_details,
           medications: trimmed.medications,
           medical_history: trimmed.medical_history,
-          other_medical_history: trimmed.other_medical_history || null,
+          other_medical_history: trimmed.medical_history.includes('Others') ? (trimmed.other_medical_history || null) : null,
           // A "No" answer clears its date and diagnosis.
           ...Object.fromEntries(HISTORY_EVENTS.flatMap(({ flag, date, diagnosis }) => [
             [flag, trimmed[flag]],
@@ -615,6 +622,9 @@ const Overview = () => {
           tobacco_duration: trimmed.tobacco_use === 'Never' ? null : trimmed.tobacco_duration,
           alcohol_use: trimmed.alcohol_use,
         });
+        if (healthResponse.data?.success && healthResponse.data.data) {
+          setHealthProfile(healthResponse.data.data);
+        }
         window.dispatchEvent(new CustomEvent('healthProfileUpdated'));
       }
       setEditing(false);

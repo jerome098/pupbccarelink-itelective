@@ -56,20 +56,23 @@ const changed = () => { version += 1; listeners.forEach((listener) => listener()
 export const subscribeSignatory = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
 export const signatoryVersion = () => version;
 if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => { if (event.key === LIST_KEY || event.key === SELECTED_KEY) changed(); });
+  window.addEventListener('storage', (event) => { if (event.key === LIST_KEY || event.key === SELECTED_KEY || event.key === ESIGN_KEY) changed(); });
 }
 
 const selfSignatory = (user) => {
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim();
   const cachedSig = readNurseEsignatureCache();
+  const signature = Object.prototype.hasOwnProperty.call(user || {}, 'esignature_data')
+    ? (user.esignature_data ? { type: user.esignature_type || null, data: user.esignature_data } : null)
+    : cachedSig;
   return {
     id: SELF_ID,
     name: name ? `Nurse ${name}` : 'Nurse',
     role: user?.role_title || 'Campus Nurse',
     license: clean(user?.license_number || '', 40),
     note: 'You',
-    esignType: cachedSig?.type || null,
-    esignData: cachedSig?.data || null,
+    esignType: signature?.type || null,
+    esignData: signature?.data || null,
   };
 };
 

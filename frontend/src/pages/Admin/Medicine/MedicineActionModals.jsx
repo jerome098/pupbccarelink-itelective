@@ -36,11 +36,12 @@ export function RestockModal({ medicine, timeGuardOff, onClose, onDone }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const valid = Number.isInteger(Number(quantity)) && Number(quantity) >= 1 && Boolean(batch.lot_number.trim());
+  const expiryBeforeBatchDate = Boolean(batch.expiry_date && batch.expiry_date < (batch.batch_date || today));
   const close = () => { if (!saving) onClose(); };
 
   const submit = async event => {
     event.preventDefault();
-    if (!valid || saving) return;
+    if (!valid || expiryBeforeBatchDate || saving) return;
     setSaving(true); setError('');
     try {
       await api.post(`/nurse/medicines/${medicine.id}/batches`, {
@@ -75,6 +76,7 @@ export function RestockModal({ medicine, timeGuardOff, onClose, onDone }) {
           <label><Label>New Batch Expiry Date</Label><input className={field} type="date" min={timeGuardOff ? undefined : today} value={batch.expiry_date} onChange={event => setBatch({ ...batch, expiry_date: event.target.value })} /></label>
           <label><Label>Supplier <span className="font-normal text-gray-400">(Optional)</span></Label><input className={field} value={batch.supplier} onChange={event => setBatch({ ...batch, supplier: textOnly(event.target.value) })} maxLength={150} /></label>
         </div>
+        {expiryBeforeBatchDate && <p role="alert" className="text-sm text-red-700">Expiry date cannot be earlier than the batch date.</p>}
         <p className="rounded-[10px] border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           Existing batch expiration dates are always preserved and never overwritten. Expired batches cannot be updated or restocked; use a new lot number for fresh deliveries.
         </p>
@@ -82,7 +84,7 @@ export function RestockModal({ medicine, timeGuardOff, onClose, onDone }) {
       </div>
       <Footer>
         <button type="button" onClick={close} disabled={saving} className={cancelButton}>Cancel</button>
-        <button type="submit" disabled={!valid || saving} className={confirmButton}>{saving ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <PackagePlus size={16} aria-hidden="true" />}{saving ? 'Saving…' : `Save Batch (+${quantity || 0} ${medicine.unit})`}</button>
+        <button type="submit" disabled={!valid || expiryBeforeBatchDate || saving} className={confirmButton}>{saving ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <PackagePlus size={16} aria-hidden="true" />}{saving ? 'Saving…' : `Save Batch (+${quantity || 0} ${medicine.unit})`}</button>
       </Footer>
     </form>
   </Modal>;
