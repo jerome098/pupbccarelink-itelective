@@ -61,6 +61,28 @@ class StudentHealthProfileTest extends TestCase
         $this->getJson('/api/student/health-profile/status')->assertJsonPath('data.completed', true);
     }
 
+    public function test_others_past_medical_history_requires_non_blank_specification(): void
+    {
+        $student = $this->student();
+        $this->actingAs($student, 'api');
+
+        foreach ([['', 'blank'], ['   ', 'spaces']] as [$other, $label]) {
+            $data = array_merge($this->healthData(), [
+                'medical_history' => ['Others'],
+                'other_medical_history' => $other,
+            ]);
+
+            $this->postJson('/api/student/health-profile', $data)
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['other_medical_history']);
+        }
+
+        $this->postJson('/api/student/health-profile', array_merge($this->healthData(), [
+            'medical_history' => ['Others'],
+            'other_medical_history' => 'Rare blood disorder',
+        ]))->assertCreated()->assertJsonPath('data.other_medical_history', 'Rare blood disorder');
+    }
+
     public function test_calendar_dates_survive_loading_and_partial_updates(): void
     {
         config(['app.timezone' => 'Asia/Manila']);

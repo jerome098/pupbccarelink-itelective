@@ -149,10 +149,19 @@ const NurseSettings = () => {
   const [staffFormError, setStaffFormError] = useState('');
   const [staffSaving, setStaffSaving] = useState(false);
 
+  const syncOnDutySignatureCache = (profiles) => {
+    const active = Array.isArray(profiles) ? profiles.find(p => p.is_on_duty) : null;
+    saveNurseEsignatureCache(active?.esignature_data
+      ? { type: active.esignature_type, data: active.esignature_data }
+      : null);
+  };
+
   const loadStaffProfiles = useCallback(async () => {
     try {
       const { data } = await api.get('/nurse/staff-profiles');
-      setStaffProfiles(Array.isArray(data?.data) ? data.data : []);
+      const profiles = Array.isArray(data?.data) ? data.data : [];
+      setStaffProfiles(profiles);
+      syncOnDutySignatureCache(profiles);
       if (data?.user) setUser(data.user, 'nurse');
     } catch {
       // Keep existing list on transient error.
@@ -188,13 +197,6 @@ const NurseSettings = () => {
     });
     setStaffFormError('');
     setStaffModal({ mode: 'edit', id: profile.id });
-  };
-
-  const syncOnDutySignatureCache = (profiles) => {
-    const active = Array.isArray(profiles) ? profiles.find(p => p.is_on_duty) : null;
-    if (active) {
-      saveNurseEsignatureCache(active.esignature_data ? { type: active.esignature_type, data: active.esignature_data } : null);
-    }
   };
 
   const closeStaffModal = () => {
@@ -275,8 +277,12 @@ const NurseSettings = () => {
     setStaffBusyId(profile.id);
     try {
       const { data } = await api.delete(`/nurse/staff-profiles/${profile.id}`);
-      if (Array.isArray(data?.profiles)) setStaffProfiles(data.profiles);
-      else await loadStaffProfiles();
+      if (Array.isArray(data?.profiles)) {
+        setStaffProfiles(data.profiles);
+        syncOnDutySignatureCache(data.profiles);
+      } else {
+        await loadStaffProfiles();
+      }
       if (data?.user) setUser(data.user, 'nurse');
       setStaffToDelete(null);
       showToast(data?.message || 'Nurse profile removed.');

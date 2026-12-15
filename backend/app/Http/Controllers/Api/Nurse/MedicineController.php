@@ -224,6 +224,10 @@ class MedicineController extends Controller
             'reference' => 'nullable|string|max:150',
             'supplier' => 'nullable|string|max:150',
         ]);
+        if (!empty($validated['expiry_date'])
+            && Carbon::parse($validated['expiry_date'])->lt(Carbon::parse($validated['batch_date'] ?? today()))) {
+            throw ValidationException::withMessages(['expiry_date' => ['Expiry date cannot be earlier than the batch date.']]);
+        }
         TextRules::check($request->all(), array_fill_keys(['name', 'generic_name', 'manufacturer', 'dosage', 'description', 'lot_number', 'reference', 'supplier'], TextRules::TEXT));
 
         $this->ensureUniqueName($validated['name']);
@@ -374,6 +378,10 @@ class MedicineController extends Controller
             'supplier' => 'nullable|string|max:150',
             'reference' => 'nullable|string|max:150',
         ]);
+        if (!empty($data['expiry_date'])
+            && Carbon::parse($data['expiry_date'])->lt(Carbon::parse($data['batch_date'] ?? $data['received_at'] ?? today()))) {
+            throw ValidationException::withMessages(['expiry_date' => ['Expiry date cannot be earlier than the batch date.']]);
+        }
         TextRules::check($data, array_fill_keys(['lot_number', 'supplier', 'reference'], TextRules::TEXT));
 
         return DB::transaction(function () use ($data, $id) {

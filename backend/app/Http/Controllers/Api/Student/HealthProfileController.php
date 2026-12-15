@@ -36,6 +36,7 @@ class HealthProfileController extends Controller
             $user = User::whereKey(auth()->id())->lockForUpdate()->firstOrFail()->load('profile');
             abort_if(HealthProfile::where('user_id', auth()->id())->exists(), 409, 'Health profile already exists. Reload before editing.');
             $data = $request->validate(HealthProfile::validationRules(), self::FIELD_MESSAGES);
+            $this->rejectBlankOtherMedicalHistory($data);
             TextRules::check($data, self::TEXT_FIELDS);
             $this->rejectInvalidSignature($data['consent_signature'], $user);
             $this->rejectOwnMobile($data['emergency_phone'], $user);
@@ -48,6 +49,7 @@ class HealthProfileController extends Controller
         $profile = HealthProfile::where('user_id', auth()->id())->firstOrFail();
         // Dapat valid pa rin ang buong record at consent pagkatapos ng partial edit.
         $data = Validator::make(array_merge($this->profileData($profile), $request->all()), HealthProfile::validationRules(), self::FIELD_MESSAGES)->validate();
+        $this->rejectBlankOtherMedicalHistory($data);
         TextRules::check($data, self::TEXT_FIELDS, $profile);
         if (array_key_exists('emergency_phone', $request->all())) {
             $this->rejectOwnMobile($data['emergency_phone'], User::with('profile')->findOrFail(auth()->id()));
@@ -59,6 +61,19 @@ class HealthProfileController extends Controller
         $profile->completed_at = $profile->completed_at ?: now();
         $profile->save();
         return response()->json(['success' => true, 'data' => $this->profileData($profile->fresh())]);
+    }
+
+    private function rejectBlankOtherMedicalHistory(array &$data): void
+    {
+        if (!in_array('Others', $data['medical_history'] ?? [], true)) {
+            $data['other_medical_history'] = '';
+            return;
+        }
+        if (trim((string) ($data['other_medical_history'] ?? '')) === '') {
+            throw ValidationException::withMessages([
+                'other_medical_history' => ['Please specify the other past medical history.'],
+            ]);
+        }
     }
 
     private function rejectInvalidSignature(string $signature, User $user): void

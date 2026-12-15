@@ -134,6 +134,7 @@ class ConsultationController extends Controller
             'liability_activity.required_if' => 'Enter the activity for the medical liability form.',
             'ojt_company.required_if' => 'Enter the company for the OJT medical certificate.',
         ], self::VITAL_MESSAGES);
+        $data['allergy'] = trim((string) ($data['allergy'] ?? '')) ?: null;
         $attendingNurseId = $data['attending_nurse_id'] ?? null;
         $attendingNurseName = trim((string) ($data['attending_nurse_name'] ?? '')) ?: null;
         unset($data['attending_nurse_id'], $data['attending_nurse_name']);
@@ -214,7 +215,7 @@ class ConsultationController extends Controller
     {
         $consultation = Consultation::findOrFail($id);
         abort_unless($consultation->status !== 'completed', 422, 'Completed consultations are read-only.');
-        $consultation->update($request->validate([
+        $data = $request->validate([
             'chief_complaint' => 'sometimes|required|string|max:2000', 'allergy' => 'nullable|string|max:255', 'vital_signs' => 'nullable|array:bp,hr,rr,temp,o2_sat', 'vital_signs.bp' => ['nullable', 'regex:/^\d{2,3}\/\d{2,3}$/'], 'vital_signs.hr' => 'nullable|digits_between:1,3', 'vital_signs.rr' => 'nullable|digits_between:1,3', 'vital_signs.o2_sat' => 'nullable|digits_between:1,3', 'vital_signs.temp' => ['nullable', 'regex:/^\d{2}(\.\d)?$/'],
             'general_remarks' => 'nullable|string|max:5000', 'medical_certificate' => 'sometimes|boolean', 'medical_certificate_ref' => 'nullable|string|max:191',
             'liability_form' => 'sometimes|boolean', 'liability_activity' => 'nullable|string|max:191',
@@ -223,7 +224,11 @@ class ConsultationController extends Controller
             'history_present_illness' => 'sometimes|required|string|max:2000', 'nursing_assessment' => 'sometimes|required|string|max:2000',
             'nursing_interventions' => 'sometimes|required|string|max:2000', 'treatment_plan' => 'nullable|string|max:2000',
             'follow_up_required' => 'sometimes|boolean', 'follow_up_date' => 'nullable|date',
-        ], self::VITAL_MESSAGES));
+        ], self::VITAL_MESSAGES);
+        if (array_key_exists('allergy', $data)) {
+            $data['allergy'] = trim((string) $data['allergy']) ?: null;
+        }
+        $consultation->update($data);
         return response()->json(['success' => true, 'data' => $consultation->fresh(), 'message' => 'Consultation updated']);
     }
 

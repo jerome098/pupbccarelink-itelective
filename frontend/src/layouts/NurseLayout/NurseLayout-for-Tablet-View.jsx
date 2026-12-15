@@ -65,7 +65,7 @@ const NurseLayoutForTabletView = ({
                 aria-expanded={!sidebarCollapsed}
                 aria-label={sidebarCollapsed ? 'Expand navigation sidebar' : 'Collapse navigation sidebar'}
                 title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
-                className="nurse-header-icon shrink-0"
+                className="nurse-header-icon nurse-sidebar-toggle shrink-0"
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
               </button>

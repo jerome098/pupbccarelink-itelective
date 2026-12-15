@@ -37,12 +37,13 @@ export default function MedicineFormModal({ medicine = null, categories, timeGua
     setForm(current => ({ ...current, [key]: TEXT_KEYS.includes(key) ? filterTyped(current[key], value, textOnly) : value }));
   };
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+  const expiryBeforeBatchDate = Boolean(!editing && form.expiry_date && form.expiry_date < today);
   const categoryOptions = form.category && !categories.includes(form.category) ? [form.category, ...categories] : categories;
   const unitOptions = form.unit && !UNITS.some(([key]) => key === form.unit) ? [[form.unit, form.unit], ...UNITS] : UNITS;
 
   const submit = async event => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || expiryBeforeBatchDate) return;
     if (!editing && !(Number.isInteger(Number(form.quantity)) && Number(form.quantity) >= 1)) { setError('Quantity must be a whole number greater than zero.'); return; }
     const body = {
       name: form.name.trim(), generic_name: form.generic_name.trim() || null, manufacturer: form.manufacturer.trim() || null,
@@ -116,6 +117,7 @@ export default function MedicineFormModal({ medicine = null, categories, timeGua
               required={!editing}
               disabled={editing}
             />
+            {expiryBeforeBatchDate && <span role="alert" className="mt-1 block text-xs text-red-700">Expiry date cannot be earlier than the batch date.</span>}
             {editing && <span className="mt-1 block text-[11px] text-gray-500">Preserved automatically; add a new batch to record new stock expiration.</span>}
           </label>
           <label><Label>Brand/Manufacturer <span className="font-normal text-gray-400">(Optional)</span></Label><input className={field} value={form.manufacturer} onChange={set('manufacturer')} placeholder="e.g. Biogesic" maxLength={150} /></label>
@@ -135,7 +137,7 @@ export default function MedicineFormModal({ medicine = null, categories, timeGua
 
       <footer className="flex justify-end gap-3 border-t border-gray-200 bg-gray-50 px-5 py-4 sm:px-6 dark:border-gray-700 dark:bg-gray-900/30">
         <button type="button" onClick={close} disabled={saving} className={`inline-flex h-10 items-center rounded-[10px] border border-maroon-300 bg-white px-5 text-sm font-semibold text-maroon-800 hover:bg-maroon-50 disabled:opacity-50 dark:border-maroon-700 dark:bg-transparent dark:text-maroon-300 dark:hover:bg-maroon-900/20 ${focus}`}>Cancel</button>
-        <button type="submit" disabled={saving || Boolean(editing && medicine?.is_expired)} className={`inline-flex h-10 items-center gap-2 rounded-[10px] bg-maroon-800 px-5 text-sm font-semibold text-white hover:bg-maroon-900 disabled:opacity-60 ${focus}`}>
+        <button type="submit" disabled={saving || expiryBeforeBatchDate || Boolean(editing && medicine?.is_expired)} className={`inline-flex h-10 items-center gap-2 rounded-[10px] bg-maroon-800 px-5 text-sm font-semibold text-white hover:bg-maroon-900 disabled:opacity-60 ${focus}`}>
           {saving ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Save size={16} aria-hidden="true" />}{saving ? 'Saving…' : editing ? 'Save Changes' : 'Save Medicine'}
         </button>
       </footer>

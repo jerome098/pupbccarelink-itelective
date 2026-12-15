@@ -10,6 +10,17 @@
 .nurse-shell-body { transition:margin-left .28s ease; }
 .nurse-header { transition:left .28s ease; }
 
+@media (min-width:768px) {
+  .nurse-shell { --np-sidebar:198px; }
+  .nurse-sidebar-nav { padding:16px 12px; }
+  .nurse-nav-link { min-height:45px;margin-bottom:8px;padding:13px 12px 13px 16px;gap:11px; }
+  .nurse-sidebar-brand { padding:22px 18px 22px 21.5px; }
+  .nurse-header-icon.nurse-sidebar-toggle { width:38px;height:40px;border:0;border-radius:9px;color:var(--np-text); }
+  .nurse-header-icon.nurse-sidebar-toggle:hover { background:var(--color-gray-100);color:var(--np-text); }
+  .nurse-header-icon.nurse-sidebar-toggle svg { width:19px;height:19px; }
+  .nurse-nav-link + .nurse-nav-section { margin-top:26px; }
+}
+
 /*
  * Icons stay on one vertical axis (38px from the sidebar edge, the folded
  * rail's center line) in both states; only the text folds away.

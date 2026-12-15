@@ -365,7 +365,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
         attending_nurse_id: attendingId || null,
         attending_nurse_name: attendingNurse?.full_name || [attendingNurse?.first_name, attendingNurse?.last_name].filter(Boolean).join(' ') || null,
         chief_complaint: form.chief_complaint,
-        allergy: form.allergy?.trim() || null,
+        allergy: form.allergy?.trim() || health?.allergy_details?.trim() || null,
         history_present_illness: form.history_present_illness,
         vital_signs: { bp: form.bp || null, hr: form.hr || null, rr: form.rr || null, temp: form.temp || null, o2_sat: form.o2_sat || null },
         nursing_assessment: form.nursing_assessment,
@@ -486,6 +486,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
       appointment: { service: visit.appointment },
       staff: nurseName(nurse),
       staffRole: nurse?.role_title || 'Clinic Nurse',
+      staffLicense: nurse?.license_number || '',
       staffSignature: nurse?.esignature_data ? {
         name: nurseName(nurse),
         role: nurse?.role_title || 'Campus Nurse',
