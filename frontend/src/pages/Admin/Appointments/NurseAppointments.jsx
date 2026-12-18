@@ -7,7 +7,7 @@ import NursePageSkeleton from '../../../components/NursePageSkeleton';
 import NurseListCard, { CountChip } from '../../../components/NurseListCard';
 import useNurseSync from '../../../hooks/useNurseSync';
 import useDebouncedValue from '../../../hooks/useDebouncedValue';
-import { clinicDate, clinicClosedReason, formatAppointmentDate } from '../../../utils/appointmentDate';
+import { clinicDate, clinicClosedReason, formatAppointmentDate, isClinicSunday } from '../../../utils/appointmentDate';
 import { useNurseTimeGuardBypass } from '../../../services/devTools';
 import NursePageTitle from '../../../components/NursePageTitle';
 import { Pagination } from '../Students/StudentDirectory';

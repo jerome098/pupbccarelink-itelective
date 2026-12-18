@@ -59,12 +59,14 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => { if (event.key === LIST_KEY || event.key === SELECTED_KEY || event.key === ESIGN_KEY) changed(); });
 }
 
-const selfSignatory = (user) => {
+const selfSignatory = (user, recordSignature) => {
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim();
   const cachedSig = readNurseEsignatureCache();
   const signature = Object.prototype.hasOwnProperty.call(user || {}, 'esignature_data')
     ? (user.esignature_data ? { type: user.esignature_type || null, data: user.esignature_data } : null)
-    : cachedSig;
+    : recordSignature?.esignData
+      ? { type: recordSignature.esignType || null, data: recordSignature.esignData }
+      : cachedSig;
   return {
     id: SELF_ID,
     name: name ? `Nurse ${name}` : 'Nurse',
@@ -77,10 +79,10 @@ const selfSignatory = (user) => {
 };
 
 // Everyone the nurse can pick, in menu order. `custom: true` entries were added in this browser and can be removed.
-export const signatoryChoices = (user) => [
+export const signatoryChoices = (user, recordSignature) => [
   { id: DEFAULT_ID, name: 'Usual signatory', role: 'Each document keeps its own: the physician or the signed-in nurse' },
   PHYSICIAN,
-  selfSignatory(user),
+  selfSignatory(user, recordSignature),
   ...readList().map((item) => ({ ...item, custom: true })),
 ];
 
@@ -93,9 +95,9 @@ export const selectedSignatoryId = (user) => {
 export const selectSignatory = (id) => { store(SELECTED_KEY, id); changed(); };
 
 // The picked signatory, or null when the documents keep their usual one.
-export const currentSignatory = (user) => {
+export const currentSignatory = (user, recordSignature) => {
   const id = selectedSignatoryId(user);
-  return id === DEFAULT_ID ? null : signatoryChoices(user).find((choice) => choice.id === id);
+  return id === DEFAULT_ID ? null : signatoryChoices(user, recordSignature).find((choice) => choice.id === id);
 };
 
 export const addSignatory = ({ name, role, license }) => {

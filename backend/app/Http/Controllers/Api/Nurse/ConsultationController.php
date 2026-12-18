@@ -68,6 +68,9 @@ class ConsultationController extends Controller
                         'role_title' => $profile->role_title ?: 'Campus Nurse',
                         'clinic_name' => $profile->clinic_name,
                         'room' => $profile->room,
+                        'license_number' => $profile->license_number,
+                        'esignature_type' => $profile->esignature_type,
+                        'esignature_data' => $profile->esignature_data,
                         'is_on_duty' => (bool) $profile->is_on_duty,
                     ];
                 })->values();
@@ -79,13 +82,16 @@ class ConsultationController extends Controller
         $nurses = \App\Models\User::where('role', 'nurse')
             ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', 'archived'))
             ->orderBy('last_name')->orderBy('first_name')
-            ->get(['id', 'first_name', 'last_name'])
+            ->get(['id', 'first_name', 'last_name', 'esignature_type', 'esignature_data'])
             ->map(fn ($u) => [
                 'id' => $u->id,
                 'full_name' => trim($u->first_name . ' ' . $u->last_name),
                 'first_name' => $u->first_name,
                 'last_name' => $u->last_name,
                 'role_title' => 'Campus Nurse',
+                'license_number' => null,
+                'esignature_type' => $u->esignature_type,
+                'esignature_data' => $u->esignature_data,
                 'is_on_duty' => $u->id === auth()->id(),
             ]);
 
@@ -139,26 +145,35 @@ class ConsultationController extends Controller
         $attendingNurseName = trim((string) ($data['attending_nurse_name'] ?? '')) ?: null;
         unset($data['attending_nurse_id'], $data['attending_nurse_name']);
 
+        $attendingNurseProfile = null;
+        $attendingNurseAccount = null;
         $resolvedNurseUserId = auth()->id();
         if ($attendingNurseId) {
             $staffProfile = \Illuminate\Support\Facades\Schema::hasTable('clinic_staff_profiles')
                 ? \App\Models\ClinicStaffProfile::find($attendingNurseId)
                 : null;
             if ($staffProfile) {
+                $attendingNurseProfile = $staffProfile;
                 $attendingNurseName = $attendingNurseName ?: $staffProfile->full_name;
             } else {
                 $nurseAccount = \App\Models\User::where('role', 'nurse')->find($attendingNurseId);
                 abort_unless($nurseAccount !== null, 422, 'The attending nurse must be a valid clinic staff or nurse account.');
+                $attendingNurseAccount = $nurseAccount;
                 $resolvedNurseUserId = $nurseAccount->id;
                 $attendingNurseName = $attendingNurseName ?: trim($nurseAccount->first_name . ' ' . $nurseAccount->last_name);
             }
         }
         if (!$attendingNurseName) {
-            $onDuty = \App\Models\ClinicStaffProfile::onDuty();
-            $attendingNurseName = $onDuty?->full_name;
+            $attendingNurseProfile = \App\Models\ClinicStaffProfile::onDuty();
+            $attendingNurseName = $attendingNurseProfile?->full_name;
         }
+        $attendingNurseAccount = $attendingNurseAccount ?: ($attendingNurseProfile ? null : auth()->user());
         if (\Illuminate\Support\Facades\Schema::hasColumn('consultations', 'attending_nurse_name')) {
             $data['attending_nurse_name'] = $attendingNurseName;
+            $data['attending_nurse_role'] = $attendingNurseProfile?->role_title ?: 'Campus Nurse';
+            $data['attending_nurse_license_number'] = $attendingNurseProfile?->license_number;
+            $data['attending_nurse_esignature_type'] = $attendingNurseProfile?->esignature_type ?: $attendingNurseAccount?->esignature_type;
+            $data['attending_nurse_esignature_data'] = $attendingNurseProfile?->esignature_data ?: $attendingNurseAccount?->esignature_data;
         }
         $consultation = DB::transaction(function () use ($data, $request, $resolvedNurseUserId) {
             \App\Services\ClinicQueue::lock();

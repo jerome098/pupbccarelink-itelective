@@ -8,7 +8,7 @@ use App\Models\MedicineStockMovement;
 
 class ClinicHistory
 {
-    private function nurseInfo($item): ?array
+    private function nurseInfo($item, bool $includeSignature = true): ?array
     {
         $explicit = trim((string) ($item->attending_nurse_name ?? ''));
         if ($explicit !== '') {
@@ -19,6 +19,10 @@ class ClinicHistory
                 'full_name' => $explicit,
                 'first_name' => $first,
                 'last_name' => $last,
+                'role_title' => $item->attending_nurse_role ?: 'Campus Nurse',
+                'license_number' => $item->attending_nurse_license_number ?: null,
+                'esignature_type' => $includeSignature ? ($item->attending_nurse_esignature_type ?: null) : null,
+                'esignature_data' => $includeSignature ? ($item->attending_nurse_esignature_data ?: null) : null,
             ];
         }
 
@@ -30,6 +34,10 @@ class ClinicHistory
             'full_name' => trim($item->nurse->first_name . ' ' . $item->nurse->last_name),
             'first_name' => $item->nurse->first_name,
             'last_name' => $item->nurse->last_name,
+            'role_title' => 'Campus Nurse',
+            'license_number' => null,
+            'esignature_type' => null,
+            'esignature_data' => null,
         ];
     }
 
@@ -73,6 +81,7 @@ class ClinicHistory
                     'occurred_at' => $item->created_at,
                     'status' => 'completed',
                     'chief_complaint' => $item->chief_complaint,
+                    'allergy' => $item->allergy,
                     'vital_signs' => $item->vital_signs,
                     'general_remarks' => $item->general_remarks,
                     'nursing_assessment' => $item->nursing_assessment,
@@ -91,7 +100,7 @@ class ClinicHistory
                     'follow_up_required' => $item->follow_up_required,
                     'follow_up_date' => $item->follow_up_date,
                     'dispensed_medicines' => $dayMeds,
-                    'nurse' => $this->nurseInfo($item),
+                    'nurse' => $this->nurseInfo($item, !$studentView),
                     'appointment' => $item->appointment ? $item->appointment->only(['id', 'service', 'appointment_date', 'time_slot', 'status']) : null,
                     'checkin' => $item->checkin ? $item->checkin->only(['id', 'queue_number', 'status', 'check_in_time']) : null,
                     'triage' => $item->checkin && $item->checkin->triage ? $item->checkin->triage->only($studentView ? ['chief_complaint', 'severity', 'priority'] : ['chief_complaint', 'severity', 'priority', 'red_flags', 'notes']) : null,
@@ -125,7 +134,7 @@ class ClinicHistory
                 $record['record_type'] = 'emergency';
                 $record['occurred_at'] = $item->incident_datetime;
                 $record['status'] = 'completed';
-                $record['nurse'] = $this->nurseInfo($item);
+                $record['nurse'] = $this->nurseInfo($item, !$studentView);
                 if (!$studentView) {
                     $record['notes'] = $item->notes;
                     $record['student'] = $item->student ? $this->studentData($item->student) : null;
