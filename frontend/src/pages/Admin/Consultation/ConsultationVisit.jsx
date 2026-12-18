@@ -463,7 +463,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
       date: saved?.created_at || new Date().toISOString(),
       recordType: 'consultation',
       complaint: form.chief_complaint,
-      allergy: form.allergy || health?.allergy_details || '',
+      allergy: form.allergy?.trim() || health?.allergy_details?.trim() || '',
       history: form.history_present_illness,
       diagnosis: form.nursing_assessment,
       assessment: form.nursing_assessment,

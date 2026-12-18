@@ -37,6 +37,12 @@ class EmergencyEncounterController extends Controller
         $student = User::where('role', 'student')->findOrFail($data['student_id']);
         $data['user_id'] = $student->id;
         $data['recorded_by'] = $request->user()->id;
+        $nurse = $request->user();
+        $data['attending_nurse_name'] = trim($nurse->first_name . ' ' . $nurse->last_name);
+        $data['attending_nurse_role'] = 'Campus Nurse';
+        $data['attending_nurse_license_number'] = null;
+        $data['attending_nurse_esignature_type'] = $nurse->esignature_type;
+        $data['attending_nurse_esignature_data'] = $nurse->esignature_data;
         unset($data['student_id']);
 
         return response()->json([
