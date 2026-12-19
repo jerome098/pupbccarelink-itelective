@@ -12,6 +12,24 @@ import { escapeHtml } from '../utils/escapeHtml';
  */
 const LIST_KEY = 'carelink.nurse.signatories';
 const SELECTED_KEY = 'carelink.nurse.signatory';
+const ESIGN_KEY = 'carelink.nurse.esignature';
+
+export const saveNurseEsignatureCache = (sig) => {
+  try {
+    if (sig && sig.data) localStorage.setItem(ESIGN_KEY, JSON.stringify(sig));
+    else localStorage.removeItem(ESIGN_KEY);
+  } catch { /* storage blocked */ }
+  changed();
+};
+
+export const readNurseEsignatureCache = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ESIGN_KEY) || 'null');
+    return raw && raw.data ? raw : null;
+  } catch {
+    return null;
+  }
+};
 
 export const DEFAULT_ID = 'default';
 export const SELF_ID = 'self';
@@ -38,25 +56,33 @@ const changed = () => { version += 1; listeners.forEach((listener) => listener()
 export const subscribeSignatory = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
 export const signatoryVersion = () => version;
 if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => { if (event.key === LIST_KEY || event.key === SELECTED_KEY) changed(); });
+  window.addEventListener('storage', (event) => { if (event.key === LIST_KEY || event.key === SELECTED_KEY || event.key === ESIGN_KEY) changed(); });
 }
 
-const selfSignatory = (user) => {
+const selfSignatory = (user, recordSignature) => {
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim();
+  const cachedSig = readNurseEsignatureCache();
+  const signature = Object.prototype.hasOwnProperty.call(user || {}, 'esignature_data')
+    ? (user.esignature_data ? { type: user.esignature_type || null, data: user.esignature_data } : null)
+    : recordSignature?.esignData
+      ? { type: recordSignature.esignType || null, data: recordSignature.esignData }
+      : cachedSig;
   return {
     id: SELF_ID,
     name: name ? `Nurse ${name}` : 'Nurse',
     role: user?.role_title || 'Campus Nurse',
     license: clean(user?.license_number || '', 40),
     note: 'You',
+    esignType: signature?.type || null,
+    esignData: signature?.data || null,
   };
 };
 
 // Everyone the nurse can pick, in menu order. `custom: true` entries were added in this browser and can be removed.
-export const signatoryChoices = (user) => [
+export const signatoryChoices = (user, recordSignature) => [
   { id: DEFAULT_ID, name: 'Usual signatory', role: 'Each document keeps its own: the physician or the signed-in nurse' },
   PHYSICIAN,
-  selfSignatory(user),
+  selfSignatory(user, recordSignature),
   ...readList().map((item) => ({ ...item, custom: true })),
 ];
 
@@ -69,9 +95,9 @@ export const selectedSignatoryId = (user) => {
 export const selectSignatory = (id) => { store(SELECTED_KEY, id); changed(); };
 
 // The picked signatory, or null when the documents keep their usual one.
-export const currentSignatory = (user) => {
+export const currentSignatory = (user, recordSignature) => {
   const id = selectedSignatoryId(user);
-  return id === DEFAULT_ID ? null : signatoryChoices(user).find((choice) => choice.id === id);
+  return id === DEFAULT_ID ? null : signatoryChoices(user, recordSignature).find((choice) => choice.id === id);
 };
 
 export const addSignatory = ({ name, role, license }) => {
@@ -90,11 +116,23 @@ export const removeSignatory = (id) => {
 
 // The signature part of a print template (inside <div class="sign">), as ready-made HTML.
 // With no license number on file, a blank line is left to write it by hand.
-export const signatureBlock = (signatory, templateDir) => [
-  '<div class="signed">',
-  signatory.esign ? `<img class="esign" src="${escapeHtml(templateDir + signatory.esign)}" alt="" />` : '',
-  `<strong>${escapeHtml(signatory.name)}</strong>`,
-  signatory.role ? `<small>${escapeHtml(signatory.role)}</small>` : '',
-  `<small class="lic">Lic. No. ${signatory.license ? escapeHtml(signatory.license) : '<span class="fill"></span>'}</small>`,
-  '</div>',
-].join('');
+export const signatureBlock = (signatory, templateDir) => {
+  let sigMarkup = '';
+  if (signatory.esignData) {
+    if (signatory.esignType === 'draw' && /^data:image\/(png|jpeg|webp);base64,/.test(signatory.esignData)) {
+      sigMarkup = `<img class="esign" src="${escapeHtml(signatory.esignData)}" alt="" />`;
+    } else if (signatory.esignType === 'text') {
+      sigMarkup = `<div class="esign-text" style="font-family:'Segoe Script','Brush Script MT',Georgia,cursive;font-size:22px;line-height:1.1;margin-bottom:2px;">${escapeHtml(signatory.esignData)}</div>`;
+    }
+  } else if (signatory.esign) {
+    sigMarkup = `<img class="esign" src="${escapeHtml(templateDir + signatory.esign)}" alt="" />`;
+  }
+  return [
+    '<div class="signed">',
+    sigMarkup,
+    `<strong>${escapeHtml(signatory.name)}</strong>`,
+    signatory.role ? `<small>${escapeHtml(signatory.role)}</small>` : '',
+    `<small class="lic">Lic. No. ${signatory.license ? escapeHtml(signatory.license) : '<span class="fill"></span>'}</small>`,
+    '</div>',
+  ].join('');
+};

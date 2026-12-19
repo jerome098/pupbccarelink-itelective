@@ -74,24 +74,47 @@ class MedicineController extends Controller
         /** @var LengthAwarePaginator $medicines */
         $medicines = $query->orderBy('name')->paginate($perPage);
 
-        // One query for the whole page: earliest expiry among batches that still hold stock.
-        $batchInfo = MedicineBatch::whereIn('medicine_id', $medicines->getCollection()->pluck('id'))
+        // One query for the whole page: compute usable vs expired stock and earliest unexpired expiry per medicine.
+        $allPageBatches = MedicineBatch::whereIn('medicine_id', $medicines->getCollection()->pluck('id'))
             ->where('quantity', '>', 0)
-            ->selectRaw('medicine_id, MIN(expiry_date) as next_expiry, COUNT(*) as batch_count')
-            ->groupBy('medicine_id')
-            ->get()->keyBy('medicine_id');
+            ->get(['medicine_id', 'quantity', 'expiry_date'])
+            ->groupBy('medicine_id');
 
-        $medicines->getCollection()->transform(function ($medicine) use ($batchInfo) {
-            $info = $batchInfo->get($medicine->id);
-            // First-expiry rule (see Medicine::nearestExpiry): a stocked batch's date beats the medicine's own.
-            $expiry = $info && $info->next_expiry ? Carbon::parse($info->next_expiry) : $medicine->expiry_date;
+        $todayDate = today();
+
+        $medicines->getCollection()->transform(function ($medicine) use ($allPageBatches, $todayDate) {
+            /** @var Medicine $medicine */
+            $batches = $allPageBatches->get($medicine->id, collect());
+            $batchedTotal = (int) $batches->sum('quantity');
+            $expiredBatches = $batches->filter(fn ($b) => $b->expiry_date && $b->expiry_date->isBefore($todayDate));
+            $activeBatches = $batches->filter(fn ($b) => ! $b->expiry_date || ! $b->expiry_date->isBefore($todayDate));
+
+            $unbatched = max(0, (int) $medicine->quantity - $batchedTotal);
+            $unbatchedExpired = ($unbatched > 0 && $medicine->expiry_date && $medicine->expiry_date->isBefore($todayDate))
+                ? $unbatched
+                : 0;
+
+            $expiredQty = (int) $expiredBatches->sum('quantity') + $unbatchedExpired;
+            $usableQty = max(0, (int) $medicine->quantity - $expiredQty);
+
+            // Earliest unexpired batch expiry first; fall back to earliest expired batch or medicine's own expiry.
+            $nextActiveExpiry = $activeBatches->whereNotNull('expiry_date')->min('expiry_date');
+            $nextAnyExpiry = $batches->whereNotNull('expiry_date')->min('expiry_date');
+            $expiry = $nextActiveExpiry
+                ? Carbon::parse($nextActiveExpiry)
+                : ($nextAnyExpiry ? Carbon::parse($nextAnyExpiry) : $medicine->expiry_date);
+
+            $medicine->usable_quantity = $usableQty;
+            $medicine->expired_quantity = $expiredQty;
+            $medicine->has_expired_batches = $expiredQty > 0;
             $medicine->next_expiry = $expiry ? $expiry->toDateString() : null;
-            $medicine->batch_count = $info ? (int) $info->batch_count : 0;
-            $medicine->is_low_stock = $medicine->quantity <= $medicine->minimum_stock;
-            $medicine->is_out_of_stock = $medicine->quantity <= 0;
-            $medicine->is_expired = $expiry && $expiry->isBefore(today());
+            $medicine->batch_count = $batches->count();
+            $medicine->is_out_of_stock = $usableQty <= 0;
+            $medicine->is_low_stock = $usableQty > 0 && $usableQty <= $medicine->minimum_stock;
+            $medicine->is_expired = ($usableQty <= 0 && $expiredQty > 0) || ($usableQty <= 0 && $expiry && $expiry->isBefore($todayDate));
             $medicine->is_expiring_soon = $expiry
-                && !$medicine->is_expired
+                && ! $medicine->is_expired
+                && ! $expiry->isBefore($todayDate)
                 && $expiry->lessThanOrEqualTo(now()->addMonths(3));
             // One state per medicine, strongest first: expired, out of stock, low stock, expiring soon, then OK.
             $medicine->status = $medicine->is_expired ? 'expired'
@@ -100,9 +123,9 @@ class MedicineController extends Controller
                 : ($medicine->is_expiring_soon ? 'expiring_soon' : 'ok')));
             // Stock and expiry apart, for the two badges on the inventory page.
             $medicine->stock_status = $medicine->is_out_of_stock ? 'out_of_stock' : ($medicine->is_low_stock ? 'low_stock' : 'in_stock');
-            $medicine->days_to_expiry = $expiry ? (int) round(today()->diffInDays($expiry->copy()->startOfDay(), false)) : null;
+            $medicine->days_to_expiry = $expiry ? (int) round($todayDate->diffInDays($expiry->copy()->startOfDay(), false)) : null;
             // expired: the date has passed; today: it is the expiry date; soon: within three months.
-            $medicine->expiry_status = !$expiry ? null
+            $medicine->expiry_status = ! $expiry ? null
                 : ($medicine->days_to_expiry < 0 ? 'expired'
                 : ($medicine->days_to_expiry === 0 ? 'today'
                 : ($medicine->is_expiring_soon ? 'soon' : 'ok')));
@@ -196,18 +219,47 @@ class MedicineController extends Controller
             'dosage' => 'nullable|string|max:100',
             'expiry_date' => TimeGuard::nursePortalBypassed() ? 'nullable|date' : 'nullable|date|after_or_equal:today',
             'description' => 'nullable|string|max:200',
+            'lot_number' => 'nullable|string|max:100',
+            'batch_date' => 'nullable|date',
+            'reference' => 'nullable|string|max:150',
+            'supplier' => 'nullable|string|max:150',
         ]);
-        TextRules::check($request->all(), array_fill_keys(['name', 'generic_name', 'manufacturer', 'dosage', 'description'], TextRules::TEXT));
+        if (!empty($validated['expiry_date'])
+            && Carbon::parse($validated['expiry_date'])->lt(Carbon::parse($validated['batch_date'] ?? today()))) {
+            throw ValidationException::withMessages(['expiry_date' => ['Expiry date cannot be earlier than the batch date.']]);
+        }
+        TextRules::check($request->all(), array_fill_keys(['name', 'generic_name', 'manufacturer', 'dosage', 'description', 'lot_number', 'reference', 'supplier'], TextRules::TEXT));
 
         $this->ensureUniqueName($validated['name']);
 
-        // The starting stock is the first line of the stock history (0 → quantity), so the history is complete.
+        // Auto-create an initial batch for starting stock so 100% of inventory is batch-tracked from Day 1.
         $medicine = DB::transaction(function () use ($validated) {
+            $batchFields = [
+                'lot_number' => trim((string) ($validated['lot_number'] ?? '')) ?: ('INIT-' . today()->format('Ymd')),
+                'batch_date' => $validated['batch_date'] ?? today()->toDateString(),
+                'received_at' => $validated['batch_date'] ?? today()->toDateString(),
+                'reference' => trim((string) ($validated['reference'] ?? '')) ?: null,
+                'supplier' => trim((string) ($validated['supplier'] ?? '')) ?: null,
+            ];
+            $medicineData = collect($validated)->except(['lot_number', 'batch_date', 'reference', 'supplier'])->all();
+
             $medicine = Medicine::create([
-                ...$validated,
+                ...$medicineData,
                 'added_by' => auth()->id(),
             ]);
-            $this->recordMovement($medicine, null, 'stock_in', (int) $medicine->quantity, 'Initial stock');
+
+            $initialBatch = MedicineBatch::create([
+                'medicine_id' => $medicine->id,
+                'lot_number' => $batchFields['lot_number'],
+                'batch_date' => $batchFields['batch_date'],
+                'received_at' => $batchFields['received_at'],
+                'expiry_date' => $validated['expiry_date'] ?? null,
+                'supplier' => $batchFields['supplier'],
+                'reference' => $batchFields['reference'],
+                'quantity' => (int) $medicine->quantity,
+            ]);
+
+            $this->recordMovement($medicine, $initialBatch, 'stock_in', (int) $medicine->quantity, $batchFields['reference'] ?: 'Initial stock');
             return $medicine;
         }, 3);
 
@@ -220,6 +272,7 @@ class MedicineController extends Controller
 
     public function show($id)
     {
+        /** @var Medicine $medicine */
         $medicine = Medicine::findOrFail($id);
         return response()->json(['success' => true, 'data' => $medicine]);
     }
@@ -244,6 +297,7 @@ class MedicineController extends Controller
      */
     public function movements(Request $request, $id)
     {
+        /** @var Medicine $medicine */
         $medicine = Medicine::findOrFail($id);
         $request->validate([
             'from' => 'nullable|date',
@@ -317,27 +371,101 @@ class MedicineController extends Controller
     {
         $data = $request->validate([
             'lot_number' => 'required|string|max:100',
+            'batch_date' => 'nullable|date',
             'quantity' => 'required|integer|min:1',
             'expiry_date' => TimeGuard::nursePortalBypassed() ? 'nullable|date' : 'nullable|date|after_or_equal:today',
             'received_at' => 'nullable|date',
             'supplier' => 'nullable|string|max:150',
             'reference' => 'nullable|string|max:150',
         ]);
+        if (!empty($data['expiry_date'])
+            && Carbon::parse($data['expiry_date'])->lt(Carbon::parse($data['batch_date'] ?? $data['received_at'] ?? today()))) {
+            throw ValidationException::withMessages(['expiry_date' => ['Expiry date cannot be earlier than the batch date.']]);
+        }
         TextRules::check($data, array_fill_keys(['lot_number', 'supplier', 'reference'], TextRules::TEXT));
 
         return DB::transaction(function () use ($data, $id) {
+            /** @var Medicine $medicine */
             $medicine = Medicine::lockForUpdate()->findOrFail($id);
-            $batch = MedicineBatch::firstOrCreate(
-                ['medicine_id' => $medicine->id, 'lot_number' => $data['lot_number']],
-                array_merge($data, ['medicine_id' => $medicine->id])
-            );
-            if (!$batch->wasRecentlyCreated) {
-                $batch->increment('quantity', $data['quantity']);
+
+            $existing = MedicineBatch::where('medicine_id', $medicine->id)
+                ->where('lot_number', $data['lot_number'])
+                ->lockForUpdate()
+                ->first();
+
+            if ($existing instanceof MedicineBatch) {
+                abort_if(
+                    ! TimeGuard::nursePortalBypassed() && $existing->expiry_date && $existing->expiry_date->isBefore(today()),
+                    422,
+                    'This batch has already expired and cannot be updated or restocked.'
+                );
+                // Preserve existing expiration date; only increment quantity and record batch_date/reference if not already set.
+                $updates = [];
+                if (! empty($data['batch_date']) && ! $existing->batch_date) {
+                    $updates['batch_date'] = $data['batch_date'];
+                }
+                if (! empty($data['reference'])) {
+                    $updates['reference'] = $data['reference'];
+                }
+                if ($updates !== []) {
+                    $existing->update($updates);
+                }
+                $existing->increment('quantity', $data['quantity']);
+                $batch = $existing;
+            } else {
+                $batch = MedicineBatch::create(array_merge($data, [
+                    'medicine_id' => $medicine->id,
+                    'batch_date' => $data['batch_date'] ?? ($data['received_at'] ?? today()->toDateString()),
+                ]));
             }
+
             $medicine->increment('quantity', $data['quantity']);
             $this->recordMovement($medicine, $batch, 'stock_in', $data['quantity'], $data['reference'] ?? null);
             $this->notifyIfLowStock($medicine->fresh());
             return response()->json(['success' => true, 'data' => $batch->fresh()], 201);
+        }, 3);
+    }
+
+    /**
+     * One-click write-off for an expired medicine batch: zeros its remaining stock,
+     * deducts it from the medicine total, and records an 'expired' movement + audit log.
+     */
+    public function writeOffExpiredBatch(Request $request, $id, $batchId)
+    {
+        return DB::transaction(function () use ($id, $batchId) {
+            /** @var Medicine $medicine */
+            $medicine = Medicine::lockForUpdate()->findOrFail($id);
+            /** @var MedicineBatch $batch */
+            $batch = MedicineBatch::where('medicine_id', $medicine->id)->lockForUpdate()->findOrFail($batchId);
+
+            abort_if($batch->quantity <= 0, 422, 'This batch has no remaining stock to write off.');
+            abort_if(
+                ! TimeGuard::nursePortalBypassed() && (! $batch->expiry_date || ! $batch->expiry_date->isBefore(today())),
+                422,
+                'Only expired batches can be written off using this action.'
+            );
+
+            $qty = (int) $batch->quantity;
+            $batch->update(['quantity' => 0]);
+            $medicine->update(['quantity' => max(0, (int) $medicine->quantity - $qty)]);
+
+            $reason = "Expired batch written off (Lot {$batch->lot_number})";
+            $this->recordMovement($medicine, $batch, 'expired', $qty, $reason);
+
+            \App\Models\AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'medicine_batch_written_off',
+                'description' => "Wrote off {$qty} expired {$medicine->unit} of {$medicine->name} (Lot {$batch->lot_number}).",
+                'ip_address' => request()->ip(),
+            ]);
+
+            $this->notifyIfLowStock($medicine->fresh());
+
+            return response()->json([
+                'success' => true,
+                'message' => "Wrote off {$qty} expired {$medicine->unit} from Lot {$batch->lot_number}.",
+                'data' => $batch->fresh(),
+            ]);
         }, 3);
     }
 
@@ -355,6 +483,7 @@ class MedicineController extends Controller
         abort_if(\App\Support\DemoQueue::isDemoStudentId($data['student_id'] ?? null), 422, 'Demo patient: medicine is not dispensed from clinic stock.');
 
         return DB::transaction(function () use ($data, $id) {
+            /** @var Medicine $medicine */
             $medicine = Medicine::lockForUpdate()->findOrFail($id);
             $student = null;
             if (!empty($data['student_id'])) {
@@ -412,6 +541,9 @@ class MedicineController extends Controller
             ->values();
 
         $unbatched = max(0, $medicine->quantity - (int) $allBatches->sum('quantity'));
+        if ($dispensing && $medicine->expiry_date && $medicine->expiry_date->isBefore(today())) {
+            $unbatched = 0;
+        }
 
         abort_if(
             $dispensing && $quantity > (int) $usable->sum('quantity') + $unbatched,
@@ -518,7 +650,14 @@ class MedicineController extends Controller
 
     public function update(Request $request, $id)
     {
+        /** @var Medicine $medicine */
         $medicine = Medicine::findOrFail($id);
+        $effectiveExpiry = $medicine->effectiveExpiryDate();
+        abort_if(
+            ! TimeGuard::nursePortalBypassed() && $effectiveExpiry && $effectiveExpiry->isBefore(today()),
+            422,
+            'Expired medicines cannot be updated.'
+        );
 
         $data = $request->validate([
             'name' => 'sometimes|string|max:255',
@@ -532,6 +671,11 @@ class MedicineController extends Controller
             'description' => 'nullable|string|max:200',
         ]);
         TextRules::check($data, array_fill_keys(['name', 'generic_name', 'manufacturer', 'dosage', 'description'], TextRules::TEXT), $medicine);
+
+        // Do not overwrite existing expiration date when batches already track stock expiration.
+        if (array_key_exists('expiry_date', $data) && $medicine->batches()->where('quantity', '>', 0)->exists()) {
+            unset($data['expiry_date']);
+        }
 
         if (isset($data['name'])) {
             $this->ensureUniqueName($data['name'], $medicine->id);
@@ -569,7 +713,14 @@ class MedicineController extends Controller
         TextRules::check($request->only('reason'), ['reason' => TextRules::TEXT]);
 
         $medicine = DB::transaction(function () use ($request, $id) {
+            /** @var Medicine $medicine */
             $medicine = Medicine::lockForUpdate()->findOrFail($id);
+            $effectiveExpiry = $medicine->effectiveExpiryDate();
+            abort_if(
+                ! TimeGuard::nursePortalBypassed() && $effectiveExpiry && $effectiveExpiry->isBefore(today()),
+                422,
+                'Expired medicines cannot be restocked.'
+            );
             $medicine->increment('quantity', $request->quantity);
             $this->recordMovement($medicine, null, 'stock_in', $request->quantity, trim((string) $request->reason) ?: 'Stock added (no batch)');
             return $medicine->fresh();
@@ -589,6 +740,7 @@ class MedicineController extends Controller
         ]);
 
         $medicine = DB::transaction(function () use ($request, $id) {
+            /** @var Medicine $medicine */
             $medicine = Medicine::lockForUpdate()->findOrFail($id);
             if ($medicine->quantity < $request->quantity) {
                 abort(422, 'Insufficient stock.');
@@ -608,6 +760,7 @@ class MedicineController extends Controller
 
     public function destroy($id)
     {
+        /** @var Medicine $medicine */
         $medicine = Medicine::findOrFail($id);
         $medicine->delete();
 

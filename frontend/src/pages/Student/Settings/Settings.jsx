@@ -99,13 +99,7 @@ const Settings = () => {
    * hover/focus, so this state is purely cosmetic — shorten or remove the
    * delay once the final timing is decided.
    */
-  const ROUTE_LOADING_DELAY = 1600;
-  const [routeLoading, setRouteLoading] = useState(true);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setRouteLoading(false), ROUTE_LOADING_DELAY);
-    return () => clearTimeout(timer);
-  }, []);
+  const [routeLoading] = useState(false);
 
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState('success');
@@ -201,7 +195,7 @@ const Settings = () => {
   };
 
   const desktopTabs = [
-    { id: 'general', icon: SlidersHorizontal, label: 'General', desc: 'Widgets, theme & preferences' },
+    { id: 'general', icon: SlidersHorizontal, label: 'General', desc: 'Widgets & portal preferences' },
     { id: 'password', icon: Key, label: 'Password', desc: 'Change your password' },
     { id: 'email', icon: Mail, label: 'Email', desc: 'Update email address' },
     { id: 'privacy', icon: Shield, label: 'Privacy', desc: 'Data & privacy' },
@@ -234,21 +228,6 @@ const Settings = () => {
                 onChange={(value) => setPref('chatWidget', value)}
               />
             </div>
-          </div>
-
-          <div className="space-y-4 border-t border-gray-100 dark:border-gray-700 pt-5">
-            <h3 className="font-bold text-gray-900 dark:text-white flex items-center space-x-2">
-              <Moon className="w-5 h-5 text-maroon-800 dark:text-maroon-400" />
-              <span>Appearance</span>
-            </h3>
-
-            <ToggleSwitch
-              icon={Moon}
-              label="Dark mode"
-              description="Switch between the light and dark theme."
-              checked={darkMode}
-              onChange={applyDarkMode}
-            />
           </div>
         </div>
       );

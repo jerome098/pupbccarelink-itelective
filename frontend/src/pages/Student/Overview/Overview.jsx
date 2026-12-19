@@ -33,7 +33,7 @@ import HealthProfile from '../HealthProfile/HealthProfile';
 import { formatPersonName } from '../../../utils/studentUser';
 import { mediaUrl } from '../../../utils/mediaUrl';
 import { clinicDate } from '../../../utils/appointmentDate';
-import { StudentToast } from '../../../components/StudentFeedback';
+import { StudentConfirmModal, StudentToast } from '../../../components/StudentFeedback';
 import { contactNameError, contactPhoneError, formatContactPhone, ownMobileContactError } from '../../../utils/contactValidation';
 import { filterTyped, HEALTH_TEXT_FIELDS, nameOnly, textOnly, wordsOnly } from '../../../utils/inputFilters';
 import PhilippineMobileInput from '../../../components/PhilippineMobileInput';
@@ -44,7 +44,7 @@ import { useStudentBreadcrumbTab } from '../../../utils/studentBreadcrumb';
  * page. TEMP DEMO TIMER: holds the loading phase so the animation is visible
  * even though /student/profile usually answers in milliseconds on localhost.
  */
-const ROUTE_LOADING_DELAY = 1600;
+const ROUTE_LOADING_DELAY = 0;
 
 const CARD = 'rounded-[10px] border border-[var(--sp-border)] bg-[var(--sp-surface)]';
 
@@ -357,6 +357,7 @@ const Overview = () => {
 
   /* Avatar menu: Upload photo / Remove photo. */
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
+  const [confirmRemovePhoto, setConfirmRemovePhoto] = useState(false);
   const photoMenuRef = useRef(null);
   useEffect(() => {
     if (!photoMenuOpen) return undefined;
@@ -375,9 +376,13 @@ const Overview = () => {
     photoInputRef.current?.click();
   };
 
-  const removePhoto = async () => {
+  const removePhoto = () => {
     setPhotoMenuOpen(false);
-    if (!window.confirm('Remove your profile photo?')) return;
+    setConfirmRemovePhoto(true);
+  };
+
+  const confirmRemovePhotoNow = async () => {
+    setConfirmRemovePhoto(false);
     setNotice({ type: 'success', text: '' });
     setUploadingPhoto(true);
     try {
@@ -472,7 +477,11 @@ const Overview = () => {
   };
   const toggleDraftItem = (name, item) => {
     const list = draft[name] || [];
-    setDraftField(name, list.includes(item) ? list.filter((entry) => entry !== item) : [...list, item]);
+    const removing = list.includes(item);
+    setDraftField(name, removing ? list.filter((entry) => entry !== item) : [...list, item]);
+    if (name === 'medical_history' && item === 'Others' && removing) {
+      setDraftField('other_medical_history', '');
+    }
   };
 
   const startEdit = () => {
@@ -519,6 +528,9 @@ const Overview = () => {
   const validateHealth = (values) => {
     const errors = {};
     if (!values.medical_history.length && !values.other_medical_history) errors.medical_history = 'Select at least one condition or type another illness.';
+    if (values.medical_history.includes('Others') && !String(values.other_medical_history || '').trim()) {
+      errors.other_medical_history = 'Please specify the other past medical history.';
+    }
     HISTORY_EVENTS.forEach(({ flag, date, diagnosis }) => {
       if (!values[flag]) return;
       if (!values[date]) errors[flag] = 'Enter the date and diagnosis.';
@@ -588,14 +600,14 @@ const Overview = () => {
         }),
       });
       if (hasHealthProfile) {
-        await api.put('/student/health-profile', {
+        const healthResponse = await api.put('/student/health-profile', {
           emergency_name: trimmed.emergency_name,
           emergency_relationship: trimmed.emergency_relationship,
           emergency_phone: trimmed.emergency_phone,
           allergy_details: trimmed.allergy_details,
           medications: trimmed.medications,
           medical_history: trimmed.medical_history,
-          other_medical_history: trimmed.other_medical_history || null,
+          other_medical_history: trimmed.medical_history.includes('Others') ? (trimmed.other_medical_history || null) : null,
           // A "No" answer clears its date and diagnosis.
           ...Object.fromEntries(HISTORY_EVENTS.flatMap(({ flag, date, diagnosis }) => [
             [flag, trimmed[flag]],
@@ -610,6 +622,9 @@ const Overview = () => {
           tobacco_duration: trimmed.tobacco_use === 'Never' ? null : trimmed.tobacco_duration,
           alcohol_use: trimmed.alcohol_use,
         });
+        if (healthResponse.data?.success && healthResponse.data.data) {
+          setHealthProfile(healthResponse.data.data);
+        }
         window.dispatchEvent(new CustomEvent('healthProfileUpdated'));
       }
       setEditing(false);
@@ -914,7 +929,7 @@ const Overview = () => {
                 type="button"
                 onClick={saveEdit}
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-[10px] bg-maroon-800 px-3 py-1.5 text-xs font-semibold text-white transition hover:text-gray-300 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-[10px] bg-maroon-800 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-maroon-900 disabled:opacity-60"
               >
                 {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                 {saving ? 'Saving...' : 'Save'}
@@ -1092,14 +1107,41 @@ const Overview = () => {
               />
             </>
           ) : (
-            <>
-              <HealthProfileMissingCard icon={HeartPulse} title="Health Information" />
-              <HealthProfileMissingCard icon={ShieldAlert} title="Allergies & Family History" />
-              <HealthProfileMissingCard icon={Pill} title="Medications & Lifestyle" />
-            </>
+            <div className="md:col-span-2 lg:col-span-3">
+              <div className="flex flex-col items-start justify-between gap-4 rounded-[10px] border border-dashed border-maroon-300 bg-maroon-50/40 p-5 sm:flex-row sm:items-center">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-maroon-100 text-maroon-800">
+                    <HeartPulse className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-gray-900">Complete Your Health Profile</h3>
+                    <p className="mt-0.5 text-xs text-gray-600">
+                      Add your past medical history, allergies, family history, and current medications once so you can book clinic appointments and check in faster.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={openHealthProfile}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[10px] bg-maroon-800 px-4 py-2 text-xs font-semibold text-white hover:bg-maroon-900"
+                >
+                  Complete Health Profile
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>
+
+      <StudentConfirmModal
+        open={confirmRemovePhoto}
+        title="Remove profile photo?"
+        message="Your profile avatar will revert to your initials. You can upload a new photo anytime."
+        confirmLabel="Remove photo"
+        tone="danger"
+        onConfirm={confirmRemovePhotoNow}
+        onCancel={() => setConfirmRemovePhoto(false)}
+      />
 
       {/* Health Summary */}
       <div className={`${CARD} p-4 lg:p-6`}>

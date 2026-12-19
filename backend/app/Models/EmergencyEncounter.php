@@ -9,7 +9,11 @@ class EmergencyEncounter extends Model
 {
     public $incrementing = false;
     protected $keyType = 'string';
-    protected $fillable = ['user_id', 'recorded_by', 'incident_datetime', 'reason', 'symptoms', 'assessment', 'intervention', 'disposition', 'notes'];
+    protected $fillable = [
+        'user_id', 'recorded_by', 'attending_nurse_name', 'attending_nurse_role',
+        'attending_nurse_license_number', 'attending_nurse_esignature_type', 'attending_nurse_esignature_data',
+        'incident_datetime', 'reason', 'symptoms', 'assessment', 'intervention', 'disposition', 'notes',
+    ];
     protected $casts = ['incident_datetime' => 'datetime'];
 
     protected static function boot()

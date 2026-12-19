@@ -27,7 +27,8 @@ class Consultation extends Model
 
     protected $fillable = [
         'appointment_id', 'appointment_checkin_id', 'user_id', 'nurse_id', 'attending_nurse_name',
-        'chief_complaint', 'vital_signs', 'general_remarks',
+        'attending_nurse_role', 'attending_nurse_license_number', 'attending_nurse_esignature_type', 'attending_nurse_esignature_data',
+        'chief_complaint', 'allergy', 'vital_signs', 'general_remarks',
         'history_present_illness', 'nursing_assessment', 'nursing_interventions', 'treatment_plan',
         'medical_certificate', 'medical_certificate_ref', 'liability_form', 'liability_activity',
         'ojt_certificate', 'ojt_certificate_ref', 'ojt_company',

@@ -68,6 +68,9 @@ class ConsultationController extends Controller
                         'role_title' => $profile->role_title ?: 'Campus Nurse',
                         'clinic_name' => $profile->clinic_name,
                         'room' => $profile->room,
+                        'license_number' => $profile->license_number,
+                        'esignature_type' => $profile->esignature_type,
+                        'esignature_data' => $profile->esignature_data,
                         'is_on_duty' => (bool) $profile->is_on_duty,
                     ];
                 })->values();
@@ -79,13 +82,16 @@ class ConsultationController extends Controller
         $nurses = \App\Models\User::where('role', 'nurse')
             ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '!=', 'archived'))
             ->orderBy('last_name')->orderBy('first_name')
-            ->get(['id', 'first_name', 'last_name'])
+            ->get(['id', 'first_name', 'last_name', 'esignature_type', 'esignature_data'])
             ->map(fn ($u) => [
                 'id' => $u->id,
                 'full_name' => trim($u->first_name . ' ' . $u->last_name),
                 'first_name' => $u->first_name,
                 'last_name' => $u->last_name,
                 'role_title' => 'Campus Nurse',
+                'license_number' => null,
+                'esignature_type' => $u->esignature_type,
+                'esignature_data' => $u->esignature_data,
                 'is_on_duty' => $u->id === auth()->id(),
             ]);
 
@@ -99,6 +105,7 @@ class ConsultationController extends Controller
             'appointment_id' => 'bail|required|uuid|exists:appointments,id',
             'appointment_checkin_id' => 'bail|required|uuid|exists:appointment_checkins,id',
             'chief_complaint' => 'required|string|max:2000',
+            'allergy' => 'nullable|string|max:255',
             'vital_signs' => 'nullable|array:bp,hr,rr,temp,o2_sat',
             'vital_signs.bp' => ['nullable', 'regex:/^\d{2,3}\/\d{2,3}$/'], 'vital_signs.hr' => 'nullable|digits_between:1,3', 'vital_signs.rr' => 'nullable|digits_between:1,3', 'vital_signs.o2_sat' => 'nullable|digits_between:1,3', 'vital_signs.temp' => ['nullable', 'regex:/^\d{2}(\.\d)?$/'],
             'general_remarks' => 'nullable|string|max:5000',
@@ -133,30 +140,40 @@ class ConsultationController extends Controller
             'liability_activity.required_if' => 'Enter the activity for the medical liability form.',
             'ojt_company.required_if' => 'Enter the company for the OJT medical certificate.',
         ], self::VITAL_MESSAGES);
+        $data['allergy'] = trim((string) ($data['allergy'] ?? '')) ?: null;
         $attendingNurseId = $data['attending_nurse_id'] ?? null;
         $attendingNurseName = trim((string) ($data['attending_nurse_name'] ?? '')) ?: null;
         unset($data['attending_nurse_id'], $data['attending_nurse_name']);
 
+        $attendingNurseProfile = null;
+        $attendingNurseAccount = null;
         $resolvedNurseUserId = auth()->id();
         if ($attendingNurseId) {
             $staffProfile = \Illuminate\Support\Facades\Schema::hasTable('clinic_staff_profiles')
                 ? \App\Models\ClinicStaffProfile::find($attendingNurseId)
                 : null;
             if ($staffProfile) {
+                $attendingNurseProfile = $staffProfile;
                 $attendingNurseName = $attendingNurseName ?: $staffProfile->full_name;
             } else {
                 $nurseAccount = \App\Models\User::where('role', 'nurse')->find($attendingNurseId);
                 abort_unless($nurseAccount !== null, 422, 'The attending nurse must be a valid clinic staff or nurse account.');
+                $attendingNurseAccount = $nurseAccount;
                 $resolvedNurseUserId = $nurseAccount->id;
                 $attendingNurseName = $attendingNurseName ?: trim($nurseAccount->first_name . ' ' . $nurseAccount->last_name);
             }
         }
         if (!$attendingNurseName) {
-            $onDuty = \App\Models\ClinicStaffProfile::onDuty();
-            $attendingNurseName = $onDuty?->full_name;
+            $attendingNurseProfile = \App\Models\ClinicStaffProfile::onDuty();
+            $attendingNurseName = $attendingNurseProfile?->full_name;
         }
+        $attendingNurseAccount = $attendingNurseAccount ?: ($attendingNurseProfile ? null : auth()->user());
         if (\Illuminate\Support\Facades\Schema::hasColumn('consultations', 'attending_nurse_name')) {
             $data['attending_nurse_name'] = $attendingNurseName;
+            $data['attending_nurse_role'] = $attendingNurseProfile?->role_title ?: 'Campus Nurse';
+            $data['attending_nurse_license_number'] = $attendingNurseProfile?->license_number;
+            $data['attending_nurse_esignature_type'] = $attendingNurseProfile?->esignature_type ?: $attendingNurseAccount?->esignature_type;
+            $data['attending_nurse_esignature_data'] = $attendingNurseProfile?->esignature_data ?: $attendingNurseAccount?->esignature_data;
         }
         $consultation = DB::transaction(function () use ($data, $request, $resolvedNurseUserId) {
             \App\Services\ClinicQueue::lock();
@@ -213,8 +230,8 @@ class ConsultationController extends Controller
     {
         $consultation = Consultation::findOrFail($id);
         abort_unless($consultation->status !== 'completed', 422, 'Completed consultations are read-only.');
-        $consultation->update($request->validate([
-            'chief_complaint' => 'sometimes|required|string|max:2000', 'vital_signs' => 'nullable|array:bp,hr,rr,temp,o2_sat', 'vital_signs.bp' => ['nullable', 'regex:/^\d{2,3}\/\d{2,3}$/'], 'vital_signs.hr' => 'nullable|digits_between:1,3', 'vital_signs.rr' => 'nullable|digits_between:1,3', 'vital_signs.o2_sat' => 'nullable|digits_between:1,3', 'vital_signs.temp' => ['nullable', 'regex:/^\d{2}(\.\d)?$/'],
+        $data = $request->validate([
+            'chief_complaint' => 'sometimes|required|string|max:2000', 'allergy' => 'nullable|string|max:255', 'vital_signs' => 'nullable|array:bp,hr,rr,temp,o2_sat', 'vital_signs.bp' => ['nullable', 'regex:/^\d{2,3}\/\d{2,3}$/'], 'vital_signs.hr' => 'nullable|digits_between:1,3', 'vital_signs.rr' => 'nullable|digits_between:1,3', 'vital_signs.o2_sat' => 'nullable|digits_between:1,3', 'vital_signs.temp' => ['nullable', 'regex:/^\d{2}(\.\d)?$/'],
             'general_remarks' => 'nullable|string|max:5000', 'medical_certificate' => 'sometimes|boolean', 'medical_certificate_ref' => 'nullable|string|max:191',
             'liability_form' => 'sometimes|boolean', 'liability_activity' => 'nullable|string|max:191',
             'ojt_certificate' => 'sometimes|boolean', 'ojt_certificate_ref' => 'nullable|string|max:191', 'ojt_company' => 'nullable|string|max:191',
@@ -222,7 +239,11 @@ class ConsultationController extends Controller
             'history_present_illness' => 'sometimes|required|string|max:2000', 'nursing_assessment' => 'sometimes|required|string|max:2000',
             'nursing_interventions' => 'sometimes|required|string|max:2000', 'treatment_plan' => 'nullable|string|max:2000',
             'follow_up_required' => 'sometimes|boolean', 'follow_up_date' => 'nullable|date',
-        ], self::VITAL_MESSAGES));
+        ], self::VITAL_MESSAGES);
+        if (array_key_exists('allergy', $data)) {
+            $data['allergy'] = trim((string) $data['allergy']) ?: null;
+        }
+        $consultation->update($data);
         return response()->json(['success' => true, 'data' => $consultation->fresh(), 'message' => 'Consultation updated']);
     }
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Stethoscope, ClipboardPenLine, CalendarClock, MessageSquareText, ClipboardList, UserRound, Mail, GraduationCap, CalendarRange, Users, CircleUserRound, IdCard,
   Heart, FileBadge, FileSignature, FileText, Pill, Search, Save, Loader2, CheckCircle, ArrowRight, Printer, Eye, Activity, Plus, Trash2, XCircle, AlertTriangle, ChevronLeft, ChevronRight,
@@ -7,6 +8,7 @@ import api from '../../../services/api';
 import { getUser } from '../../../services/session';
 import { formatAppointmentDate } from '../../../utils/appointmentDate';
 import { bloodPressureOnly, decimalOnly, digitsOnly } from '../../../utils/inputFilters';
+import { readNurseEsignatureCache, selectedSignatoryId, signatoryChoices } from '../../../services/documentSignatory';
 import { buildRecordDocument, openRecordDocument, studentDetails } from '../../Student/HealthRecords/recordDocuments';
 import useSignatoryVersion from '../../../hooks/useSignatoryVersion';
 import PhilippineMobileInput from '../../../components/PhilippineMobileInput';
@@ -21,7 +23,7 @@ import PhilippineMobileInput from '../../../components/PhilippineMobileInput';
 // Certificate reference: MED + this year + today's month and day, e.g. MED-2026-1108 on November 8, 2026.
 const certificateRef = (date = new Date()) => `MED-${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
 const EMPTY_FORM = {
-  chief_complaint: '', history_present_illness: '',
+  chief_complaint: '', allergy: '', history_present_illness: '',
   bp: '', hr: '', rr: '', temp: '', o2_sat: '',
   nursing_assessment: '', nursing_interventions: '', treatment_plan: '',
   follow_up: false, follow_up_date: '', general_remarks: '',
@@ -277,7 +279,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
     if (key !== 'form' && Object.keys(errors).length) {
       setShowErrors(true);
       setTab('form');
-      notify('Fill in the required fields (marked *) first.', 'error');
+      notify('Please complete the required consultation fields first.', 'error');
       focusSoon(Object.keys(errors)[0]);
       return;
     }
@@ -335,7 +337,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
   const submit = async () => {
     if (Object.keys(errors).length) {
       setShowErrors(true); setTab('form');
-      notify('Fill in the required fields (marked *) before saving.', 'error');
+      notify('Please complete the required consultation fields before saving.', 'error');
       focusSoon(Object.keys(errors)[0]);
       return;
     }
@@ -363,6 +365,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
         attending_nurse_id: attendingId || null,
         attending_nurse_name: attendingNurse?.full_name || [attendingNurse?.first_name, attendingNurse?.last_name].filter(Boolean).join(' ') || null,
         chief_complaint: form.chief_complaint,
+        allergy: form.allergy?.trim() || health?.allergy_details?.trim() || null,
         history_present_illness: form.history_present_illness,
         vital_signs: { bp: form.bp || null, hr: form.hr || null, rr: form.rr || null, temp: form.temp || null, o2_sat: form.o2_sat || null },
         nursing_assessment: form.nursing_assessment,
@@ -460,6 +463,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
       date: saved?.created_at || new Date().toISOString(),
       recordType: 'consultation',
       complaint: form.chief_complaint,
+      allergy: form.allergy?.trim() || health?.allergy_details?.trim() || '',
       history: form.history_present_illness,
       diagnosis: form.nursing_assessment,
       assessment: form.nursing_assessment,
@@ -481,7 +485,15 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
       sickRestDays: form.sick_rest_days,
       appointment: { service: visit.appointment },
       staff: nurseName(nurse),
-      staffRole: 'Clinic Nurse',
+      staffRole: nurse?.role_title || 'Clinic Nurse',
+      staffLicense: nurse?.license_number || '',
+      staffSignature: nurse?.esignature_data ? {
+        name: nurseName(nurse),
+        role: nurse?.role_title || 'Campus Nurse',
+        license: nurse?.license_number || '',
+        esignType: nurse.esignature_type || 'draw',
+        esignData: nurse.esignature_data,
+      } : null,
     };
     return { record, details: { ...patientInfo, emergencyName: [emergencyName, emergencyRelationship].filter(Boolean).join(' — '), emergencyPerson: emergencyName, name: visit.name.trim(), studentId: visit.id, program } };
   };
@@ -502,6 +514,18 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
     form.liability_form && { kind: 'liability', label: 'Medical Liability Form' },
   ].filter(Boolean);
   const signatoryVersion = useSignatoryVersion(); // redraws the preview when the signatory is switched
+  const activeSignatory = useMemo(() => {
+    const user = getUser('nurse');
+    const choices = signatoryChoices(user);
+    const chosen = choices.find(c => c.id === selectedSignatoryId(user)) || choices[0];
+    const cachedSig = readNurseEsignatureCache();
+    return {
+      name: chosen?.id === 'default' ? '' : (chosen?.name || ''),
+      hasEsignature: Boolean(attendingNurse?.esignature_data || cachedSig?.data || chosen?.esign),
+    };
+  }, [signatoryVersion, attendingNurse]);
+  const allergyText = (form.allergy || health?.allergy_details || '').trim();
+  const hasAllergyAlert = Boolean(allergyText) && !/^(none|n\/a|na|no|no known allergies?|-)$/i.test(allergyText);
   const docIndex = Math.max(0, reviewDocs.findIndex(d => d.kind === previewDoc));
   const currentDoc = reviewDocs[docIndex] || null;
   const previewKey = tab === 'review' && currentDoc ? JSON.stringify([currentDoc.kind, form, mode, prescribed, rx, attendingId, student?.id, nurses.length, signatoryVersion]) : '';
@@ -528,7 +552,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
     const error = fieldError(name);
     return (
       <div>
-        <label htmlFor={`visit-${name}`} className={label}>{title}{required && <span className="text-red-600 dark:text-red-400" aria-hidden="true"> *</span>}</label>
+        <label htmlFor={`visit-${name}`} className={label}>{title}{required && <span className="ml-0.5 text-red-600" aria-hidden="true">*</span>}</label>
         <textarea
           id={`visit-${name}`} name={name} value={form[name]} onChange={change} rows={3} maxLength={TEXT_LIMIT}
           onBlur={() => setTouched(current => ({ ...current, [name]: true }))}
@@ -555,6 +579,17 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
           {saved ? <CheckCircle className="h-3.5 w-3.5" /> : <Stethoscope className="h-3.5 w-3.5" />}{saved ? 'Completed' : 'In Consultation'}
         </span>
       </div>
+
+      {/* Clinical Allergy Alert Banner — always visible whenever the student has a recorded allergy */}
+      {hasAllergyAlert && (
+        <div role="alert" className="flex items-start gap-3 rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-red-900">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
+          <div className="min-w-0 text-sm">
+            <p className="font-bold text-red-900">Allergy Alert</p>
+            <p className="mt-0.5 text-red-800">{allergyText}</p>
+          </div>
+        </div>
+      )}
 
       {/* Student and appointment */}
       <div className="grid gap-4 lg:grid-cols-[13fr_7fr]">
@@ -661,7 +696,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
           <div className="p-4 lg:p-6">
             {tab === 'form' && (
               <div>
-                <p className="mb-4 text-xs text-gray-600 dark:text-gray-300"><span className="text-red-600 dark:text-red-400">*</span> Required. The other fields can be left blank when they do not apply.</p>
+                <p className="mb-4 text-xs text-gray-600"><span className="font-semibold text-red-600">*</span> Required fields. Optional fields can be left blank when they do not apply.</p>
                 <div className="grid gap-5 lg:grid-cols-2">
                   <div className="space-y-4">
                     {nurses.length > 0 && (
@@ -674,6 +709,18 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
                       </div>
                     )}
                     {textArea('chief_complaint', 'Chief Complaint', 'Main concern, e.g. headache and dizziness for 2 days', true)}
+                    <div>
+                      <label htmlFor="visit-allergy" className={label}>Allergies</label>
+                      <input
+                        id="visit-allergy"
+                        name="allergy"
+                        value={form.allergy || ''}
+                        onChange={change}
+                        maxLength={255}
+                        className={input}
+                        placeholder={health?.allergy_details ? `Recorded: ${health.allergy_details}` : 'e.g. Penicillin, Seafood, Dust, or None'}
+                      />
+                    </div>
                     {textArea('history_present_illness', 'History / Present Illness', 'Onset, duration, related symptoms…', true)}
                     <fieldset>
                       <legend className={`${label} flex items-center gap-1.5`}><Heart className="h-4 w-4 text-red-500" aria-hidden="true" /> Vital Signs (optional)</legend>
@@ -804,7 +851,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
                   const missing = (showErrors || touched.liability_activity) && !form.liability_activity.trim();
                   return (
                     <div>
-                      <label htmlFor="visit-liability_activity" className={label}>Activity<span className="text-red-600 dark:text-red-400" aria-hidden="true"> *</span></label>
+                      <label htmlFor="visit-liability_activity" className={label}>Activity<span className="ml-0.5 text-red-600" aria-hidden="true">*</span></label>
                       <input id="visit-liability_activity" name="liability_activity" value={form.liability_activity} onChange={change}
                         onBlur={() => setTouched(current => ({ ...current, liability_activity: true }))}
                         aria-required="true" aria-invalid={missing || undefined}
@@ -821,6 +868,15 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
 
             {tab === 'dispensing' && (
               <div className="space-y-5">
+                {hasAllergyAlert && (
+                  <div role="alert" className="flex items-start gap-3 rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-red-900">
+                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
+                    <div className="min-w-0 text-xs sm:text-sm">
+                      <p className="font-bold text-red-900">Check before dispensing — Patient Allergy</p>
+                      <p className="mt-0.5 text-red-800">{allergyText}</p>
+                    </div>
+                  </div>
+                )}
                 <fieldset>
                   <legend className="mb-2 font-bold text-gray-900 dark:text-white">What does the student receive?</legend>
                   <div role="radiogroup" className="grid gap-3 md:grid-cols-3">
@@ -913,7 +969,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
                   <section aria-labelledby="rx-title">
                     <h3 id="rx-title" className="mb-3 font-bold text-gray-900 dark:text-white">Prescription</h3>
                     <div className="mb-3 grid gap-3 rounded-[10px] border border-maroon-100 bg-maroon-50/40 p-3 dark:border-maroon-900/40 dark:bg-maroon-900/10 sm:grid-cols-[2fr_1.2fr_1fr_90px_auto] sm:items-end">
-                      <label className="block"><span className={label}>Medicine *</span><input value={rxItem.name} onChange={e => setRxItem(current => ({ ...current, name: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRx(); } }} className={input} placeholder="e.g. Paracetamol 500 mg" maxLength={120} /></label>
+                      <label className="block"><span className={label}>Medicine<span className="ml-0.5 text-red-600" aria-hidden="true">*</span></span><input value={rxItem.name} onChange={e => setRxItem(current => ({ ...current, name: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRx(); } }} className={input} placeholder="e.g. Paracetamol 500 mg" maxLength={120} /></label>
                       <label className="block"><span className={label}>Dose / Frequency</span><input value={rxItem.dose} onChange={e => setRxItem(current => ({ ...current, dose: e.target.value }))} className={input} placeholder="1 tab 3× a day" maxLength={60} /></label>
                       <label className="block"><span className={label}>Duration</span><input value={rxItem.duration} onChange={e => setRxItem(current => ({ ...current, duration: e.target.value }))} className={input} placeholder="3 days" maxLength={40} /></label>
                       <label className="block"><span className={label}>Qty</span><input inputMode="numeric" value={rxItem.quantity} onChange={e => setRxItem(current => ({ ...current, quantity: digitsOnly(e.target.value, 4) }))} className={input} placeholder="optional" maxLength={4} /></label>
@@ -993,10 +1049,29 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
                   </div>
                 )}
 
-                {preview === null ? (
-                  <div role="status" className="flex items-center justify-center gap-2 rounded-[10px] border border-gray-100 py-16 text-sm text-gray-600 dark:border-gray-700 dark:text-gray-300"><Loader2 className="h-4 w-4 animate-spin" /> Preparing the {currentDoc.label}…</div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-700">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FileSignature className="h-4 w-4 shrink-0 text-maroon-700" aria-hidden="true" />
+                    <span>
+                      Signing as <strong className="text-gray-900">{activeSignatory?.name || nurseName(nurses.find(n => String(n.id) === String(attendingId))) || 'Clinic Staff'}</strong>
+                    </span>
+                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${activeSignatory?.hasEsignature ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      {activeSignatory?.hasEsignature ? 'E-Signature active' : 'No E-Signature set'}
+                    </span>
+                  </div>
+                  <Link to="/nurse/settings?tab=profile" className="font-semibold text-maroon-800 hover:underline">
+                    Manage E-Signature
+                  </Link>
+                </div>
+
+                {!currentDoc ? (
+                  <div className="rounded-[10px] border border-dashed border-gray-300 bg-gray-50 px-5 py-10 text-center text-sm text-gray-600">
+                    No printable documents are currently selected. You can still confirm and save this consultation, or return to <button type="button" onClick={() => setTab('certificate')} className="font-semibold text-maroon-800 underline">Additional Documents</button> to include forms.
+                  </div>
+                ) : preview === null ? (
+                  <div role="status" className="flex items-center justify-center gap-2 rounded-[10px] border border-gray-100 py-16 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" /> Preparing the {currentDoc.label}…</div>
                 ) : preview === '' ? (
-                  <p role="alert" className="rounded-[10px] bg-red-50 p-4 text-sm font-medium text-red-800 dark:bg-red-900/20 dark:text-red-300">The form preview could not be loaded. You can still save the visit and print it afterwards.</p>
+                  <p role="alert" className="rounded-[10px] bg-red-50 p-4 text-sm font-medium text-red-800">The form preview could not be loaded. You can still save the visit and print it afterwards.</p>
                 ) : (
                   <iframe
                     ref={previewFrame}
@@ -1005,7 +1080,7 @@ const ConsultationVisit = ({ visit, onBack, onDone = onBack, doneLabel = 'Back t
                     sandbox="allow-same-origin"
                     onLoad={fitPreview}
                     style={{ height: previewHeight }}
-                    className="w-full rounded-[10px] border border-gray-200 bg-[#f4f1f0] dark:border-gray-600"
+                    className="w-full rounded-[10px] border border-gray-200 bg-[#f4f1f0]"
                   />
                 )}
 

@@ -77,7 +77,7 @@ const CHECKIN_STEPS = [
  * pages, scoped to this page. TEMP DEMO TIMER: holds the loading phase so
  * the animation is visible even when the API answers quickly on localhost.
  */
-const ROUTE_LOADING_DELAY = 1600;
+const ROUTE_LOADING_DELAY = 0;
 
 const LOAD_ERROR = 'Unable to load your QR information. Please try again.';
 
@@ -181,6 +181,7 @@ const QR = () => {
   // Check-in window state
   const [checkinOpensAt, setCheckinOpensAt] = useState(null);
   const [checkinDeadlineAt, setCheckinDeadlineAt] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const today = getManilaDateString();
   // Today's visit stays on this page all day — including after it is completed.
@@ -235,6 +236,14 @@ const QR = () => {
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [selectedActivity]);
+
+  /* Keep the check-in countdown pill fresh every 30 seconds while waiting to check in. */
+  useEffect(() => {
+    if (!checkinOpensAt || !checkinDeadlineAt || visitCompleted) return undefined;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, [checkinOpensAt, checkinDeadlineAt, visitCompleted]);
 
   /* Demo timer: keeps the loading phase on screen long enough to see it. */
   useEffect(() => {
@@ -572,6 +581,45 @@ const QR = () => {
   const isNoShow = queue?.status === 'no_show';
   const opensLabel = formatTime(checkinOpensAt);
   const deadlineLabel = formatTime(checkinDeadlineAt);
+  const checkinWindowBadge = (() => {
+    if (!trackedAppointment || !checkinOpensAt || !checkinDeadlineAt) return null;
+    if (allDayWindow) {
+      return {
+        label: 'Check-in OPEN',
+        className: 'bg-green-100 text-green-800 border-green-200',
+        dotClass: 'bg-green-600',
+      };
+    }
+    const opensMs = Date.parse(checkinOpensAt);
+    const deadlineMs = Date.parse(checkinDeadlineAt);
+    if (Number.isNaN(opensMs) || Number.isNaN(deadlineMs)) return null;
+    const formatSpan = (ms) => {
+      const totalMins = Math.max(1, Math.ceil(ms / 60000));
+      if (totalMins < 60) return `${totalMins} min${totalMins === 1 ? '' : 's'}`;
+      const hrs = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      return mins ? `${hrs}h ${mins}m` : `${hrs}h`;
+    };
+    if (nowMs < opensMs) {
+      return {
+        label: `Opens in ${formatSpan(opensMs - nowMs)}`,
+        className: 'bg-amber-50 text-amber-800 border-amber-200',
+        dotClass: 'bg-amber-500',
+      };
+    }
+    if (nowMs <= deadlineMs) {
+      return {
+        label: `Check-in OPEN · ${formatSpan(deadlineMs - nowMs)} left`,
+        className: 'bg-green-100 text-green-800 border-green-200',
+        dotClass: 'bg-green-600',
+      };
+    }
+    return {
+      label: 'Check-in window ended',
+      className: 'bg-red-50 text-red-700 border-red-200',
+      dotClass: 'bg-red-500',
+    };
+  })();
   // Live Queue takes the Check-in Information spot once the student is in today's queue.
   const inLiveQueue = Boolean(liveQueue?.mine);
 
@@ -818,7 +866,17 @@ const QR = () => {
               </>
             ) : (
               <>
-                <CardTitle icon={Clock}>Check-in Information</CardTitle>
+                <CardTitle
+                  icon={Clock}
+                  action={checkinWindowBadge ? (
+                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${checkinWindowBadge.className}`}>
+                      <span className={`h-2 w-2 rounded-full ${checkinWindowBadge.dotClass}`} aria-hidden="true" />
+                      {checkinWindowBadge.label}
+                    </span>
+                  ) : null}
+                >
+                  Check-in Information
+                </CardTitle>
 
                 {/* Only while a visit is in progress: once it is completed (or there is none) it goes back to the default note. */}
                 {trackedAppointment && opensLabel && deadlineLabel ? (
@@ -864,20 +922,22 @@ const QR = () => {
               </>
             )}
 
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              {CHECKIN_TIPS.map(({ icon: Icon, title, desc }) => (
-                <div
-                  key={title}
-                  className="flex items-start gap-3 rounded-[10px] bg-gray-50 p-3.5 dark:bg-gray-900/30"
-                >
-                  <Icon className="mt-0.5 h-6 w-6 shrink-0 text-maroon-700 dark:text-maroon-300" />
-                  <div>
-                    <p className="text-sm font-semibold text-gray-900 dark:text-white">{title}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-gray-600 dark:text-gray-400">{desc}</p>
+            {!inLiveQueue && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                {CHECKIN_TIPS.map(({ icon: Icon, title, desc }) => (
+                  <div
+                    key={title}
+                    className="flex items-start gap-3 rounded-[10px] bg-gray-50 p-3.5"
+                  >
+                    <Icon className="mt-0.5 h-6 w-6 shrink-0 text-maroon-700" />
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900">{title}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-gray-600">{desc}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Appointment Summary */}
@@ -927,14 +987,34 @@ const QR = () => {
                 </div>
               </div>
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-gray-200 p-6 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                <CalendarDays className="h-8 w-8 text-gray-300 dark:text-gray-600" />
-                <p>No approved appointment scheduled for today.</p>
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-gray-200 p-6 text-center text-sm text-gray-500">
+                <CalendarDays className="h-8 w-8 text-gray-300" />
+                {(() => {
+                  const nextUpcoming = recentActivity.find((item) => item.qr_state === 'upcoming' || item.qr_state === 'pending');
+                  if (nextUpcoming) {
+                    return (
+                      <>
+                        <p className="font-semibold text-gray-800">
+                          {nextUpcoming.qr_state === 'upcoming' ? 'Upcoming Approved Appointment' : 'Pending Appointment Request'}
+                        </p>
+                        <p className="text-xs text-gray-600">
+                          {formatDateWithWeekday(nextUpcoming.appointment_date)} · {nextUpcoming.time_slot || 'Scheduled'} ({nextUpcoming.service})
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          {nextUpcoming.qr_state === 'upcoming'
+                            ? 'Your QR code will activate automatically on the day of your visit.'
+                            : 'Waiting for nurse approval before your QR code activates.'}
+                        </p>
+                      </>
+                    );
+                  }
+                  return <p>No approved appointment scheduled for today.</p>;
+                })()}
                 <Link
                   to="/student/appointments"
-                  className="text-xs font-semibold text-gray-900 hover:underline dark:text-white"
+                  className="mt-1 inline-flex items-center gap-1 rounded-[8px] border border-maroon-200 bg-maroon-50 px-3 py-1.5 text-xs font-semibold text-maroon-800 hover:bg-maroon-100"
                 >
-                  Book an appointment
+                  Manage Appointments
                 </Link>
               </div>
             )}
@@ -960,7 +1040,7 @@ const QR = () => {
             to="/student/health-records"
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[10px] bg-maroon-800 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-maroon-900"
           >
-            GO
+            View Records
           </Link>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronsLeft, ChevronsRight, Moon, Sun } from 'lucide-react';
+import { Menu } from 'lucide-react';
 
 import { studentPageTitle } from '../../utils/studentPortalNavigation';
 import { useStudentBreadcrumbTabLabel } from '../../utils/studentBreadcrumb';
@@ -36,26 +36,6 @@ const StudentLayoutForTabletView = ({
   const tabLabel = useStudentBreadcrumbTabLabel();
 
   /*
-   * Toggle button vertical position: measured from the brand symbol's
-   * ACTUAL rendered center (getBoundingClientRect), so the pull tab is
-   * dead-center aligned with the logo icon regardless of font metrics —
-   * no estimated pixel values.
-   */
-  const [toggleTop, setToggleTop] = useState(40);
-
-  useEffect(() => {
-    const measure = () => {
-      const symbol = document.querySelector('.student-brand-symbol');
-      if (!symbol) return;
-      const rect = symbol.getBoundingClientRect();
-      if (rect.height > 0) setToggleTop(rect.top + rect.height / 2);
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, []);
-
-  /*
    * Collapsible sidebar state.
    *
    * DEFAULT depends on the active breakpoint (the "responsive trigger"):
@@ -87,71 +67,42 @@ const StudentLayoutForTabletView = ({
         collapsed={sidebarCollapsed}
       />
 
-      {/*
-        * Floating collapse toggle. Rendered outside the <aside> (which has
-        * overflow:hidden) but styled to merge with the sidebar — flush
-        * against its right edge, sharing its maroon background — so the
-        * sidebar and the button read as one shape with a pull tab.
-        */}
-      <button
-        type="button"
-        className="student-sidebar-toggle"
-        style={{ top: `${toggleTop}px` }}
-        aria-controls="student-sidebar"
-        aria-expanded={!sidebarCollapsed}
-        aria-label={sidebarCollapsed ? 'Expand navigation sidebar' : 'Collapse navigation sidebar'}
-        title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        onClick={() => setSidebarCollapsed((value) => !value)}
-      >
-        {sidebarCollapsed ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}
-      </button>
-
       <div className="student-shell-body" data-route-scroll>
       {/* Header */}
       <header className="student-header">
         <div className="student-header-inner">
-          {/* Breadcrumb, sitting on the header's bottom edge. */}
-          <nav className="student-header-page student-breadcrumb" aria-label="Breadcrumb">
-            <ol>
-              <li><Link to="/student">Dashboard</Link></li>
-              {tabLabel ? (
-                <>
-                  <li>{studentPageTitle(pathname)}</li>
-                  <li aria-current="page">{tabLabel}</li>
-                </>
-              ) : (
-                <li aria-current="page">{studentPageTitle(pathname)}</li>
-              )}
-            </ol>
-          </nav>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((value) => !value)}
+              aria-controls="student-sidebar"
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? 'Expand navigation sidebar' : 'Collapse navigation sidebar'}
+              title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              className="student-header-icon shrink-0"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+            {/* Breadcrumb, sitting on the header's bottom edge. */}
+            <nav className="student-header-page student-breadcrumb" aria-label="Breadcrumb">
+              <ol>
+                <li><Link to="/student">Portal</Link></li>
+                {tabLabel ? (
+                  <>
+                    <li>{studentPageTitle(pathname)}</li>
+                    <li aria-current="page">{tabLabel}</li>
+                  </>
+                ) : (
+                  <li aria-current="page">{studentPageTitle(pathname)}</li>
+                )}
+              </ol>
+            </nav>
+          </div>
 
           {/* Header actions */}
           <div className="student-header-actions">
             {/* Combined Notifications + Announcements drop-down */}
             <StudentNotificationsMenu unreadCount={unreadCount} />
-
-            {/* Quick appearance toggle */}
-            <button
-              type="button"
-              onClick={toggleDarkMode}
-              aria-label={
-                darkMode
-                  ? 'Switch to light mode'
-                  : 'Switch to dark mode'
-              }
-              title={
-                darkMode
-                  ? 'Light mode'
-                  : 'Dark mode'
-              }
-              className="student-header-icon student-theme-toggle"
-            >
-              {darkMode ? (
-                <Sun className="h-5 w-5 text-yellow-400" />
-              ) : (
-                <Moon className="h-5 w-5" />
-              )}
-            </button>
 
             {/* User account: avatar button + dropdown */}
             <StudentAccountMenu variant="header" />

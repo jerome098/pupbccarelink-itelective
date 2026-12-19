@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpDown, CalendarClock, ChevronDown, ChevronRight, ClipboardList, Download, EllipsisVertical, FileSpreadsheet, FileText, Filter, History, Package, PackagePlus, Pencil, Pill, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowUpDown, CalendarClock, ChevronDown, ChevronRight, ClipboardList, Download, EllipsisVertical, FileSpreadsheet, FileText, Filter, History, Layers, Package, PackagePlus, Pencil, Pill, Plus, Search, Trash2, X } from 'lucide-react';
 import api from '../../../services/api';
 import NursePageSkeleton from '../../../components/NursePageSkeleton';
 import NursePageTitle from '../../../components/NursePageTitle';
@@ -31,7 +31,7 @@ const control = 'h-10 w-full rounded-[10px] border border-gray-200 bg-white text
 const rowButton = `inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold transition-colors disabled:opacity-50 ${focus}`;
 const menuItem = `flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700/50 ${focus}`;
 
-function RowMenu({ medicine, onHistory, onExport, onMovement, onDelete }) {
+function RowMenu({ medicine, onBatches, onHistory, onExport, onMovement, onDelete }) {
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState(false);
   const root = useRef(null);
@@ -54,8 +54,9 @@ function RowMenu({ medicine, onHistory, onExport, onMovement, onDelete }) {
         <EllipsisVertical className="h-5 w-5" aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" aria-label={`Actions for ${medicine.name}`} className="absolute right-0 top-full z-30 mt-1 w-56 rounded-[10px] border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-600 dark:bg-gray-800">
-          <button type="button" role="menuitem" onClick={run(onHistory)} className={menuItem}><History className="h-4 w-4 text-maroon-800 dark:text-maroon-300" aria-hidden="true" />View Stock History</button>
+        <div role="menu" aria-label={`Actions for ${medicine.name}`} className="absolute right-0 top-full z-30 mt-1 w-56 rounded-[10px] border border-gray-200 bg-white py-1 shadow-lg">
+          <button type="button" role="menuitem" onClick={run(onBatches)} className={menuItem}><Layers className="h-4 w-4 text-maroon-800" aria-hidden="true" />View Batches</button>
+          <button type="button" role="menuitem" onClick={run(onHistory)} className={menuItem}><History className="h-4 w-4 text-maroon-800" aria-hidden="true" />View Stock History</button>
           <div className="relative">
             <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={sub} onClick={() => setSub(value => !value)} className={`${menuItem} justify-between`}>
               <span className="flex items-center gap-2.5"><Download className="h-4 w-4 text-maroon-800 dark:text-maroon-300" aria-hidden="true" />Export History</span>
@@ -95,6 +96,7 @@ const NurseMedicine = () => {
   const [messageType, setMessageType] = useState('success');
   const [dialog, setDialog] = useState(null);
   const [historyMedicine, setHistoryMedicine] = useState(null);
+  const [historyInitialTab, setHistoryInitialTab] = useState('movements');
   const [dispensingHistoryOpen, setDispensingHistoryOpen] = useState(false);
   const requestId = useRef(0);
   const timeGuardOff = useNurseTimeGuardBypass();
@@ -269,7 +271,22 @@ const NurseMedicine = () => {
                       </div>
                     </div>
                     <div className="min-w-0 text-sm text-gray-700 dark:text-gray-200"><span className={cellLabel}>Generic Name</span><span className="break-words">{medicine.generic_name || '—'}</span></div>
-                    <div className="text-sm"><span className={cellLabel}>Available Stock</span><span className={`font-semibold tabular-nums ${medicine.is_out_of_stock || medicine.is_low_stock ? 'text-red-600 dark:text-red-400' : ''}`}>{medicine.quantity}</span></div>
+                    <div className="text-sm">
+                      <span className={cellLabel}>Available Stock</span>
+                      <span className={`font-semibold tabular-nums ${medicine.is_out_of_stock || medicine.is_low_stock ? 'text-red-600' : ''}`}>
+                        {medicine.usable_quantity ?? medicine.quantity}
+                      </span>
+                      {Number(medicine.expired_quantity) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => { setHistoryInitialTab('batches'); setHistoryMedicine(medicine); }}
+                          className="mt-0.5 block text-[11px] font-semibold text-red-600 hover:underline"
+                          title="Inspect and write off expired batches"
+                        >
+                          +{medicine.expired_quantity} expired (write off)
+                        </button>
+                      )}
+                    </div>
                     <div className="text-sm"><span className={cellLabel}>Expiry Date</span><span className={`tabular-nums ${medicine.is_expired ? 'font-semibold text-red-600 dark:text-red-400' : 'text-gray-700 dark:text-gray-200'}`}>{expiryDay || '—'}</span></div>
                     <div className="text-sm">
                       <span className={`${cellLabel} mb-1`}>Expiry Status</span>
@@ -282,11 +299,26 @@ const NurseMedicine = () => {
                     </div>
                     <div className="col-span-2 lg:col-span-1"><span className={`${cellLabel} mb-1`}>Stock Status</span><span className={`${badge} ${state.pill}`}><span className={`h-1.5 w-1.5 rounded-full ${state.dot}`} aria-hidden="true" />{state.label}</span></div>
                     <div className="col-span-2 flex items-center gap-2 lg:col-span-1">
-                      <button type="button" onClick={() => setDialog({ kind: 'restock', medicine })} aria-label={`Restock ${medicine.name}`}
-                        className={`${rowButton} border-maroon-300 bg-white text-maroon-800 hover:bg-maroon-50 dark:border-maroon-700 dark:bg-transparent dark:text-maroon-300 dark:hover:bg-maroon-900/20`}><PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />Restock</button>
-                      <button type="button" onClick={() => setDialog({ kind: 'form', medicine })} aria-label={`Edit ${medicine.name}`}
-                        className={`${rowButton} border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-transparent dark:text-gray-200 dark:hover:bg-gray-700`}><Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit</button>
-                      <RowMenu medicine={medicine} onHistory={item => setHistoryMedicine(item)} onExport={exportFromMenu}
+                      <button
+                        type="button"
+                        onClick={() => setDialog({ kind: 'batch', medicine })}
+                        title={`Add a new unexpired batch for ${medicine.name}`}
+                        aria-label={`Add batch for ${medicine.name}`}
+                        className={`${rowButton} border-maroon-300 bg-white text-maroon-800 hover:bg-maroon-50`}
+                      >
+                        <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />Add Batch
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDialog({ kind: 'form', medicine })}
+                        disabled={Boolean(medicine.is_expired)}
+                        title={medicine.is_expired ? 'Expired medicines cannot be updated' : `Edit ${medicine.name}`}
+                        aria-label={`Edit ${medicine.name}`}
+                        className={`${rowButton} border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-45`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit
+                      </button>
+                      <RowMenu medicine={medicine} onBatches={item => { setHistoryInitialTab('batches'); setHistoryMedicine(item); }} onHistory={item => { setHistoryInitialTab('movements'); setHistoryMedicine(item); }} onExport={exportFromMenu}
                         onMovement={item => setDialog({ kind: 'movement', medicine: item })} onDelete={item => setDialog({ kind: 'delete', medicine: item })} />
                     </div>
                   </li>
@@ -309,7 +341,7 @@ const NurseMedicine = () => {
             </button>
           </header>
           <div className="overflow-y-auto p-4 sm:p-5">
-            <StockHistoryPanel key={historyMedicine.id} medicine={historyMedicine} onClose={() => setHistoryMedicine(null)} onNotify={notify} />
+            <StockHistoryPanel key={`${historyMedicine.id}-${historyInitialTab}`} medicine={historyMedicine} initialTab={historyInitialTab} onClose={() => setHistoryMedicine(null)} onNotify={notify} />
           </div>
         </ModalShell>
       )}
@@ -335,7 +367,7 @@ const NurseMedicine = () => {
       )}
 
       {dialog?.kind === 'form' && <MedicineFormModal medicine={dialog.medicine} categories={formCategories} timeGuardOff={timeGuardOff} onClose={() => setDialog(null)} onSaved={done} />}
-      {dialog?.kind === 'restock' && <RestockModal medicine={dialog.medicine} timeGuardOff={timeGuardOff} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.kind === 'batch' && <RestockModal medicine={dialog.medicine} timeGuardOff={timeGuardOff} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'movement' && <MovementModal medicine={dialog.medicine} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'delete' && <DeleteModal medicine={dialog.medicine} onClose={() => setDialog(null)} onDone={text => { if (historyMedicine?.id === dialog.medicine.id) setHistoryMedicine(null); done(text); }} />}
     </div>

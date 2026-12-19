@@ -114,11 +114,12 @@ class KioskIdentity
             )
             ->first();
 
-        abort_unless(
-            $appointment !== null,
-            422,
-            'No approved appointment for today. Please contact the clinic for emergency assistance.'
-        );
+        if (! $appointment instanceof Appointment) {
+            abort(
+                422,
+                'No approved appointment for today. Please contact the clinic for emergency assistance.'
+            );
+        }
 
         // Check if appointment is within check-in window
         $expiryService = app(AppointmentExpiry::class);
@@ -127,7 +128,7 @@ class KioskIdentity
         // Check if check-in window has opened (15 minutes before)
         $checkinOpening = $expiryService->getCheckinOpening($appointment);
         if ($now->lt($checkinOpening)) {
-            $minutesUntilOpen = $now->diffInMinutes($checkinOpening, false);
+            $minutesUntilOpen = (int) $now->diffInMinutes($checkinOpening, false);
             abort_if(true, 422, 'Check-in opens ' . $minutesUntilOpen . ' minutes before your appointment at ' . $checkinOpening->format('g:i A') . '. Please wait.');
         }
 

@@ -89,7 +89,7 @@ Route::prefix('kiosk')
 
         // Hidden /kiosk/settings page → Developer Tools.
         Route::get('/dev-tools', [KioskDevToolsController::class, 'show']);
-        Route::put('/dev-tools', [KioskDevToolsController::class, 'update']);
+        Route::put('/dev-tools', [KioskDevToolsController::class, 'update'])->middleware('throttle:10,1');
 
         Route::post(
             '/verify-qr',
@@ -215,7 +215,7 @@ Route::middleware([
                 Route::post(
                     '/change-password',
                     [AuthController::class, 'changePassword']
-                );
+                )->middleware('throttle:10,1');
             });
 
 
@@ -538,7 +538,7 @@ Route::middleware([
                 );
 
                 Route::post('/profile/email/otp', [ProfileController::class, 'requestEmailOtp'])->middleware('throttle:5,10');
-                Route::patch('/profile/email', [ProfileController::class, 'updateEmail']);
+                Route::patch('/profile/email', [ProfileController::class, 'updateEmail'])->middleware('throttle:10,1');
 
 
                 /*
@@ -776,7 +776,12 @@ Route::middleware([
                 Route::post(
                     '/change-password',
                     [AuthController::class, 'changePassword']
-                );
+                )->middleware('throttle:10,1');
+
+                // Nurse E-Signature (Draw / Typed Text)
+                Route::get('/esignature', [\App\Http\Controllers\Api\Nurse\ProfileController::class, 'getEsignature']);
+                Route::put('/esignature', [\App\Http\Controllers\Api\Nurse\ProfileController::class, 'updateEsignature']);
+                Route::delete('/esignature', [\App\Http\Controllers\Api\Nurse\ProfileController::class, 'deleteEsignature']);
 
 
                 Route::get(
@@ -821,6 +826,11 @@ Route::middleware([
                     ]
                 );
 
+                Route::get(
+                    '/analytics',
+                    [NurseDashboardController::class, 'analytics']
+                );
+
 
                 /*
                 |--------------------------------------------------------------------------
@@ -854,6 +864,11 @@ Route::middleware([
                 );
 
                 Route::post(
+                    '/queue/{id}/return',
+                    [KioskController::class, 'returnToQueue']
+                );
+
+                Route::post(
                     '/queue/{id}/hold',
                     [KioskController::class, 'holdPatient']
                 );
@@ -861,6 +876,11 @@ Route::middleware([
                 Route::post(
                     '/queue/{id}/no-show',
                     [KioskController::class, 'markNoShow']
+                );
+
+                Route::post(
+                    '/queue/{id}/reinstate',
+                    [KioskController::class, 'reinstatePatient']
                 );
 
                 Route::get(
@@ -883,7 +903,7 @@ Route::middleware([
                 Route::put(
                     '/dev-tools',
                     [NurseDevToolsController::class, 'update']
-                );
+                )->middleware('throttle:10,1');
 
                 /*
                 |--------------------------------------------------------------------------
@@ -1213,6 +1233,7 @@ Route::middleware([
                 );
 
                 Route::get('/medicines/{id}/batches', [MedicineController::class, 'batches']);
+                Route::post('/medicines/{id}/batches/{batchId}/write-off', [MedicineController::class, 'writeOffExpiredBatch']);
                 Route::get('/medicines/{id}/movements', [MedicineController::class, 'movements']);
                 Route::post('/medicines/{id}/batches', [MedicineController::class, 'receiveBatch']);
                 Route::post('/medicines/{id}/movements', [MedicineController::class, 'moveStock']);

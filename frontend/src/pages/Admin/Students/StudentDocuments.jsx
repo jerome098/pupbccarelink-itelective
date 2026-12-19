@@ -37,11 +37,13 @@ function buildPrintRecord(item) {
   const isEmergency = item.record_type === 'emergency';
   const vitals = item.vital_signs || {};
   const nurseFull = (item.nurse?.full_name || [item.nurse?.first_name, item.nurse?.last_name].filter(Boolean).join(' ')).trim();
+  const nurseName = nurseFull && /^nurse\b/i.test(nurseFull) ? nurseFull : nurseFull ? `Nurse ${nurseFull}` : 'Campus Nurse';
   return {
     id: item.id,
     date: item.occurred_at,
     recordType: item.record_type || 'consultation',
     complaint: isEmergency ? item.reason : item.chief_complaint,
+    allergy: item.allergy || '',
     history: item.history_present_illness,
     symptoms: item.symptoms,
     diagnosis: isEmergency ? item.assessment : (item.certificate_findings || item.nursing_assessment || item.general_remarks),
@@ -65,8 +67,17 @@ function buildPrintRecord(item) {
     sickCertificateRef: item.sick_certificate_ref,
     sickRestDays: item.sick_rest_days,
     appointment: item.appointment,
-    staff: nurseFull ? `Nurse ${nurseFull}` : 'Campus Nurse',
-    staffRole: 'Campus Nurse',
+    staff: nurseName,
+    staffRole: item.nurse?.role_title || 'Campus Nurse',
+    staffLicense: item.nurse?.license_number || '',
+    staffSignature: item.nurse?.esignature_data ? {
+      name: nurseName,
+      role: item.nurse.role_title || 'Campus Nurse',
+      license: item.nurse.license_number || '',
+      esignType: item.nurse.esignature_type || 'draw',
+      esignData: item.nurse.esignature_data,
+    } : null,
+    preserveStaffSignature: true,
   };
 }
 

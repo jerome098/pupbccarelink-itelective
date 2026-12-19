@@ -607,6 +607,9 @@ class ClinicAssistant
             $blocks[] = $studentRecord;
         }
 
+        // Enforce strict RA 10173 data privacy boundaries in every reply.
+        $blocks[] = "DATA PRIVACY (RA 10173): You only have access to the signed-in student's clinic summary above and have NO database access. If anyone asks for another student's ID, profile, or medical records, politely refuse and explain that student records are protected under the Data Privacy Act (RA 10173). For personal contact details (home address, mobile number, email, birthday, or emergency contact), direct the student to view them directly on their Profile or Health Profile page.";
+
         // Last on purpose: the rule above is far up a long prompt full of Tagalog examples.
         $blocks[] = "LANGUAGE (final check): reply in the language of the student's LATEST message, even if earlier turns used another one. English -> English only, Tagalog -> Tagalog, Taglish -> Taglish.";
 
@@ -749,17 +752,11 @@ class ClinicAssistant
 
         $nowManila = Carbon::now('Asia/Manila');
         $clinicOpenNow = $this->triage->isClinicOpenNow($nowManila);
-        $lunchStart = (string) ($clinic['lunch_start'] ?? '12:00');
-        $lunchEnd = (string) ($clinic['lunch_end'] ?? '13:00');
-        $hhmm = $nowManila->format('H:i');
-        $isLunchBreak = $clinicOpenNow && $hhmm >= $lunchStart && $hhmm < $lunchEnd;
 
-        if ($isLunchBreak) {
-            $statusText = "ON LUNCH BREAK right now ({$lunchStart} to {$lunchEnd} — clinic resumes at {$lunchEnd}; for emergencies call 911 or go to the nearest ER)";
-        } elseif ($clinicOpenNow) {
+        if ($clinicOpenNow) {
             $statusText = 'OPEN right now';
         } else {
-            $statusText = 'CLOSED right now (after hours or Sunday — do NOT tell the student to walk into the campus clinic right now; direct emergencies to 911 / nearest ER)';
+            $statusText = 'CLOSED right now (after hours, Sunday, or holiday — do NOT tell the student to walk into the campus clinic right now; direct emergencies to 911 / nearest ER)';
         }
 
         $lines = [];
@@ -772,16 +769,15 @@ class ClinicAssistant
             $lines[] = 'On-duty nurse: ' . $onDutyText;
         }
         $lines[] = 'Open days: ' . ($clinic['open_days'] ?? 'Monday to Saturday');
-        $lines[] = 'Closed on: ' . ($clinic['closed_days'] ?? 'Sunday');
+        $lines[] = 'Closed on: Sundays and Philippine holidays';
         $lines[] = 'Opening time: ' . ($clinic['open_time'] ?? '08:00');
         $lines[] = 'Closing time: ' . ($clinic['close_time'] ?? '17:00');
-        $lines[] = 'Lunch break: ' . ($clinic['lunch_start'] ?? '12:00') . ' to ' . ($clinic['lunch_end'] ?? '13:00');
         $lines[] = 'Current clinic time (Asia/Manila): ' . $nowManila->format('Y-m-d H:i (l)') . ' — Status: ' . $statusText;
         $lines[] = 'Clinic email: ' . ($clinic['email'] ?? '');
         $lines[] = 'Emergency hotline: ' . ($clinic['emergency_hotline'] ?? '911');
         $lines[] = 'Crisis hotline (24/7): ' . ($clinic['crisis_hotline'] ?? 'NCMH Crisis Hotline: 1553 or 0917-899-8727 / 0966-351-4518');
         $lines[] = 'Maximum students per time slot: ' . ($clinic['slot_max'] ?? 10);
-        $lines[] = 'Bookable time slots (30-minute intervals): 8:00 AM to 11:30 AM and 1:00 PM to 4:30 PM (no slots during 12:00 PM–1:00 PM lunch break)';
+        $lines[] = 'Bookable time slots (30-minute intervals): 8:00 AM to 5:00 PM continuously (including 12:00 PM–1:00 PM)';
         $lines[] = '';
         $lines[] = 'Bookable services: ' . implode(', ', $services);
         $lines[] = '';
