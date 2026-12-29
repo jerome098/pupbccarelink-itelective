@@ -1,0 +1,190 @@
+name: Deploy to cPanel
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cpanel
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: sodium, pdo_pgsql, pgsql, zip, mbstring, gd, intl, curl, exif, fileinfo, bcmath
+          coverage: none
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend for cPanel
+        working-directory: frontend
+        env:
+          VITE_API_URL: /api
+          VITE_APP_NAME: PUPBC CareLink
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify frontend bundle safety and add asset cache rules
+        run: |
+          if grep -rn "127.0.0.1:8000" frontend/dist; then
+            echo "ERROR: Local API URL (127.0.0.1:8000) found in production build!"
+            exit 1
+          fi
+          cat <<'EOF' > frontend/dist/assets/.htaccess
+          <IfModule mod_headers.c>
+              Header set Cache-Control "public, max-age=31536000, immutable"
+          </IfModule>
+          EOF
+
+      - name: Package backend and frontend archives
+        run: |
+          mkdir -p /tmp/deploy-pkg
+          tar -czf /tmp/deploy-pkg/backend.tar.gz \
+            --exclude='./.env' \
+            --exclude='./.env.*' \
+            --exclude='./bootstrap/cache/*.php' \
+            --exclude='./storage/logs/*' \
+            --exclude='./storage/framework/cache/data/*' \
+            --exclude='./storage/framework/sessions/*' \
+            --exclude='./storage/framework/testing/*' \
+            --exclude='./storage/framework/views/*' \
+            --exclude='./storage/app/public/*' \
+            --exclude='./public/storage' \
+            --exclude='./tests' \
+            --exclude='./node_modules' \
+            --exclude='./.phpunit.result.cache' \
+            -C backend .
+          tar -czf /tmp/deploy-pkg/frontend.tar.gz -C frontend/dist .
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.CPANEL_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "${{ secrets.CPANEL_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload and install on Z.com cPanel
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT }}
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+        run: |
+          SSH_OPTS="-i ~/.ssh/id_deploy -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes -p ${SSH_PORT}"
+          ssh $SSH_OPTS "${SSH_USER}@${SSH_HOST}" "mkdir -p ~/deploy/incoming"
+          scp -i ~/.ssh/id_deploy -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes -P "${SSH_PORT}" \
+            /tmp/deploy-pkg/backend.tar.gz /tmp/deploy-pkg/frontend.tar.gz \
+            "${SSH_USER}@${SSH_HOST}:~/deploy/incoming/"
+
+          ssh $SSH_OPTS "${SSH_USER}@${SSH_HOST}" 'bash -se' <<'REMOTE'
+            set -euo pipefail
+            PHP_BIN="/opt/alt/php83/usr/bin/php"
+            PUBLIC_HTML="$HOME/public_html"
+            DEPLOY_DIR="$HOME/deploy"
+            STAGE="$DEPLOY_DIR/staging"
+            PREV="$DEPLOY_DIR/previous"
+
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE/backend" "$STAGE/frontend"
+            tar -xzf "$DEPLOY_DIR/incoming/backend.tar.gz" -C "$STAGE/backend"
+            tar -xzf "$DEPLOY_DIR/incoming/frontend.tar.gz" -C "$STAGE/frontend"
+
+            mkdir -p "$STAGE/backend/storage/logs" \
+                     "$STAGE/backend/storage/framework/cache/data" \
+                     "$STAGE/backend/storage/framework/sessions" \
+                     "$STAGE/backend/storage/framework/views" \
+                     "$STAGE/backend/storage/app/public" \
+                     "$STAGE/backend/bootstrap/cache"
+
+            # Preserve uploaded files/logs from live storage
+            if [ -d "$PUBLIC_HTML/backend/storage/app/public" ]; then
+              cp -a "$PUBLIC_HTML/backend/storage/app/public/." "$STAGE/backend/storage/app/public/" 2>/dev/null || true
+            fi
+
+            # Keep previous backend for rollback
+            rm -rf "$PREV"
+            mkdir -p "$PREV"
+            if [ -d "$PUBLIC_HTML/backend" ]; then
+              mv "$PUBLIC_HTML/backend" "$PREV/backend"
+            fi
+            mv "$STAGE/backend" "$PUBLIC_HTML/backend"
+
+            # Save old frontend assets and swap in new build (preserve index.php & .htaccess)
+            for item in assets templates index.html apple-touch-icon.png favicon-32x32.png favicon.ico icon-192.png icons.svg robots.txt; do
+              if [ -e "$PUBLIC_HTML/$item" ]; then
+                mv "$PUBLIC_HTML/$item" "$PREV/$item"
+              fi
+            done
+            cp -a "$STAGE/frontend/." "$PUBLIC_HTML/"
+
+            # Run migrations and refresh caches
+            cd "$PUBLIC_HTML/backend"
+            "$PHP_BIN" artisan migrate --force
+            "$PHP_BIN" artisan optimize:clear
+            "$PHP_BIN" artisan config:cache
+
+            rm -rf "$STAGE" "$DEPLOY_DIR/incoming"
+          REMOTE
+
+      - name: Check the live site
+        id: health
+        run: |
+          for i in 1 2 3 4 5; do
+            BODY=$(curl -sS -m 15 https://pupbccarelink.org/api/health || true)
+            echo "Attempt $i: $BODY"
+            if echo "$BODY" | grep -q '"status":"healthy"' && echo "$BODY" | grep -q '"database":"connected"'; then
+              echo "Live site health check passed!"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Health check failed!"
+          exit 1
+
+      - name: Roll back to previous version on failure
+        if: failure() && steps.health.outcome == 'failure'
+        env:
+          SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          SSH_PORT: ${{ secrets.CPANEL_SSH_PORT }}
+          SSH_USER: ${{ secrets.CPANEL_SSH_USER }}
+        run: |
+          SSH_OPTS="-i ~/.ssh/id_deploy -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes -p ${SSH_PORT}"
+          ssh $SSH_OPTS "${SSH_USER}@${SSH_HOST}" 'bash -se' <<'REMOTE'
+            set -euo pipefail
+            PUBLIC_HTML="$HOME/public_html"
+            PREV="$HOME/deploy/previous"
+            if [ -d "$PREV/backend" ]; then
+              rm -rf "$PUBLIC_HTML/backend"
+              mv "$PREV/backend" "$PUBLIC_HTML/backend"
+            fi
+            for item in assets templates index.html apple-touch-icon.png favicon-32x32.png favicon.ico icon-192.png icons.svg robots.txt; do
+              if [ -e "$PREV/$item" ]; then
+                rm -rf "$PUBLIC_HTML/$item"
+                mv "$PREV/$item" "$PUBLIC_HTML/$item"
+              fi
+            done
+            echo "Rolled back to previous version."
+          REMOTE
