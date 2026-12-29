@@ -6,9 +6,9 @@ A QR Integrated Health Information System with Self-Service Triage Kiosk for PUP
 
 | Environment | Hosting | URL |
 |---|---|---|
-| **Web Domain App Hosting (Production)** | Z.com cPanel | https://www.pupbccarelink.org |
-| **Production (Mirror)** | Render (`main`) | https://pupbccarelink-itelective-prod.onrender.com/ |
-| **Testing / Staging** | Render (`develop`) | https://pupbccarelink-itelective-testing.onrender.com/ |
+| **Web Domain App Hosting** | Z.com cPanel | https://www.pupbccarelink.org |
+| **Production** | Render (`main`) | https://pupbccarelink-itelective-prod.onrender.com/ |
+| **Testing** | Render (`develop`) | https://pupbccarelink-itelective-testing.onrender.com/ |
 
 ## Structure
 - `backend/` - Laravel API
